@@ -3,7 +3,7 @@ const app = document.querySelector('#app');
 const feedback = document.querySelector('#message');
 const roomId = location.pathname.match(/^\/r\/([A-Za-z0-9_-]{16})\/?$/)?.[1];
 const endpoint = '/api/rooms/' + roomId;
-let state, stream, busy = false, noticeTimer;
+let state, stream, busy = false, noticeTimer, rematchRequest;
 function setBusy(value) {
   busy=value;
   for(const button of app.querySelectorAll('button'))button.disabled=value;
@@ -399,7 +399,9 @@ async function act(action){
     const body={game:state.game,round:state.round};
     if(action==='join')body.name=document.querySelector('#join-name').value;
     if(action==='submit'){body.word=document.querySelector('#word').value;if(!body.word.trim()){notice('先写下你想到的词');return}}
-    const s=await api(endpoint+'/'+action,body);update(s);
+    const request=api(endpoint+'/'+action,body);
+    if(action==='again' || action==='unready')rematchRequest=request;
+    const s=await request;update(s);
     if(action==='leave'){location.assign('/');return}
     if(action==='join')storeName(body.name);
     openInput=state?.phase==='write' && (action==='join' || action==='next' || action==='again');
@@ -407,6 +409,7 @@ async function act(action){
     if(e.status===404)expired(e.message);
     else{notice(e.status?e.message:'连接失败，请再试一次');if(e.status===409)try{update(await api(endpoint))}catch{}}
   }finally{
+    if(action==='again' || action==='unready')rematchRequest=null;
     setBusy(false);
     if(openInput && !endDialog.open)app.querySelector('#word')?.focus({preventScroll:true});
   }
@@ -415,8 +418,14 @@ toolsContent.addEventListener('click',e=>{const b=e.target.closest('[data-action
 app.addEventListener('click',e=>{const b=e.target.closest('[data-action]');if(b)act(b.dataset.action)});
 document.addEventListener('click',async e=>{
   const link=e.target.closest('a[href="/"]');
-  if(!link || !state?.again || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey)return;
+  const pending=rematchRequest;
+  if(!link || (!state?.again && !pending) || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey)return;
   e.preventDefault();
+  const game=state.game;
+  if(pending){
+    try{await pending}catch{}
+    if(state.game!==game){location.assign('/');return}
+  }
   if(busy)return;
   setBusy(true);
   try {
