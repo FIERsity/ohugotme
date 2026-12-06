@@ -1,5 +1,7 @@
 {
-  "name": "mind-meld",
+  "name": "ohugotme",
+  "description": "想到一块了！2–4 人联机文字游戏，写下一个词，看看第几轮能想到一块。",
+  "homepage": "https://ohugotme.red-pandas.com/",
   "version": "1.0.0",
   "private": true,
   "type": "module",
