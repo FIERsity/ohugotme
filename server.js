@@ -33,6 +33,11 @@ const lastSeen = new Map();
 const presenceWindow = 15_000;
 const types = { html:'text/html', js:'text/javascript', css:'text/css', woff2:'font/woff2', png:'image/png' };
 const assets = new Map(['/index.html','/app.js','/share.js','/style.css','/assets/soft-ui.woff2','/assets/icon.png'].map(path => [path, readFileSync(resolve(root, 'public' + path))]));
+// A shared release directory keeps the entry module, its relative imports and CSS fonts together.
+const releaseHash = createHash('sha256');
+for (const [path, bytes] of assets) releaseHash.update(path).update(bytes);
+const assetBase = '/build/' + releaseHash.digest('hex').slice(0,16);
+assets.set('/index.html', assets.get('/index.html').toString().replaceAll('__ASSET_BASE__', assetBase));
 function identity(req, res) {
   let token = /(?:^|;\s*)rp_session=([A-Za-z0-9_-]{43})(?:;|$)/.exec(req.headers.cookie || '')?.[1];
   if (!token) {
@@ -157,10 +162,11 @@ const server = http.createServer(async (req,res) => {
       throw new GameError(405,'请求方式有误');
     }
     const page = path === '/' || path === '/games/mind-meld' || /^\/r\/[A-Za-z0-9_-]{16}\/?$/.test(path);
-    const file = page ? '/index.html' : path;
-    if (!assets.has(file) || !['GET','HEAD'].includes(req.method)) throw new GameError(404,'页面不存在');
+    const versioned = path.startsWith(assetBase + '/');
+    const file = page ? '/index.html' : versioned ? path.slice(assetBase.length) : path;
+    if (!assets.has(file) || (versioned && file === '/index.html') || !['GET','HEAD'].includes(req.method)) throw new GameError(404,'页面不存在');
     res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' data:; script-src 'self'; style-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'");
-    res.writeHead(200,{'Content-Type':types[file.split('.').pop()] + (file.endsWith('.woff2') || file.endsWith('.png') ? '' : '; charset=utf-8'), 'Cache-Control':'no-cache'});
+    res.writeHead(200,{'Content-Type':types[file.split('.').pop()] + (file.endsWith('.woff2') || file.endsWith('.png') ? '' : '; charset=utf-8'), 'Cache-Control':versioned ? 'public, max-age=31536000, immutable' : 'no-store'});
     res.end(req.method === 'HEAD' ? undefined : assets.get(file));
   } catch (err) {
     if (!(err instanceof GameError)) console.error(err);

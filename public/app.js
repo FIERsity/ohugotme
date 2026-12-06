@@ -56,7 +56,7 @@ function storedName(){
 function storeName(name){
   try{localStorage.setItem('paper.nickname',name)}catch{}
 }
-const art = '<canvas class="art" width="780" height="446" role="img" aria-label="淡蓝和淡黄的两张纸条，都写着晚风"></canvas>';
+const art = '<canvas class="art" width="780" height="446" role="img" aria-label="黄、蓝、绿、粉四张纸条，都写着晚风"></canvas>';
 function drawNotes() {
   const canvas = app.querySelector('canvas');
   if (!canvas) return;
@@ -67,23 +67,25 @@ function drawNotes() {
     g.save(); g.translate(x,y); g.rotate(rotation);
     g.shadowColor='#59452c22';g.shadowBlur=8;g.shadowOffsetY=4;
     g.fillStyle=color;
-    if(g.roundRect){g.beginPath();g.roundRect(-77,-48,154,96,15);g.fill()}
-    else g.fillRect(-77,-48,154,96);
+    if(g.roundRect){g.beginPath();g.roundRect(-67,-39,134,78,15);g.fill()}
+    else g.fillRect(-67,-39,134,78);
     g.shadowColor='transparent';
-    g.strokeStyle=ink+'20';g.lineWidth=1;g.beginPath();g.moveTo(-52,24);g.lineTo(52,24);g.stroke();
-    g.fillStyle=ink;g.textAlign='center';g.textBaseline='middle';g.font='400 38px system-ui, sans-serif';g.fillText(word,0,-4);
+    g.strokeStyle=ink+'20';g.lineWidth=1;g.beginPath();g.moveTo(-45,20);g.lineTo(45,20);g.stroke();
+    g.fillStyle=ink;g.textAlign='center';g.textBaseline='middle';g.font='400 32px system-ui, sans-serif';g.fillText(word,0,-4);
     g.restore();
   }
-  note(137,82,-.15,'#dcebf0','#405255','晚风');
-  note(250,135,.105,'#f8e8ba','#574735','晚风');
+  note(112,60,-.08,'#f8e8ba','#574735','晚风');
+  note(255,62,.065,'#dcebf0','#405255','晚风');
+  note(123,147,.055,'#dfeedd','#445746','晚风');
+  note(267,151,-.06,'#f3dfe4','#614953','晚风');
 }
 function home() {
-  app.innerHTML='<section class="home"><div class="homecopy"><h1>想到一块了！</h1><p class="about"><span>大家各自写下一个心里的词，</span><span>看看第几轮能想到一块！</span></p><div class="home-actions">'+primary('create','和朋友玩')+secondary('enter-code','输入房间码')+'</div></div>'+art+'</section>'+rules();
+  app.innerHTML='<section class="home"><div class="homecopy"><h1>想到一块了！</h1><p class="about"><span>2–4 人一起玩，各自写下一个词。</span><span>看看第几轮能想到一块！</span></p><div class="home-actions">'+primary('create','和朋友玩')+secondary('enter-code','输入房间码')+'</div></div>'+art+'</section>'+rules();
   drawNotes();
   offerResume();
 }
 function rules() {
-  return '<details class="rules"><summary>怎么玩</summary><p>大家各自写一个心里想着的词，都写好后一起揭晓。</p><p>直到大家想到一块了！</p></details>';
+  return '<details class="rules"><summary>怎么玩</summary><p>2–4 人入座后，由房主开始。</p><p>大家各自写一个心里想着的词，都写好后一起揭晓。</p><p>直到大家想到一块了！</p></details>';
 }
 async function offerResume() {
   try {
@@ -183,7 +185,7 @@ function writeStatus(s){
 }
 function scene(s){
   if(s.phase==='lobby')return lobby(s);
-  if(s.phase==='invite')return '<div class="lobbyart">'+art+'</div><label class="field">你的昵称（选填）<input id="join-name" maxlength="32" placeholder="怎么称呼你？" value="'+escape(inviteName??storedName())+'"></label><div class="lobbyactions">'+primary('join','加入游戏')+'</div>'+rules();
+  if(s.phase==='invite')return '<p class="lobby-count">2–4 人一起玩</p><div class="lobbyart">'+art+'</div><label class="field">你的昵称（选填）<input id="join-name" maxlength="32" placeholder="怎么称呼你？" value="'+escape(inviteName??storedName())+'"></label><div class="lobbyactions">'+primary('join','加入游戏')+'</div>'+rules();
   if(s.phase==='full')return '<p class="status">有空位时，这里会自动显示加入按钮。</p><a class="back" href="/">返回首页</a>';
   if(['closed','finished','locked'].includes(s.phase))return '<a class="back" href="/">返回首页</a>';
   if(s.phase==='done'||s.phase==='stopped'){
