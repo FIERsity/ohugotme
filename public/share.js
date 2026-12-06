@@ -1,4 +1,8 @@
 // The poster uses the same revealed records as the results page.
+export function seatOrder(members){
+  return members.map((_,i)=>i).sort((a,b)=>members[a].color-members[b].color);
+}
+
 export function resultText(s){
   if(s.phase==='stopped'){
     return {title:s.members[s.stoppedBy].name+'结束了这局',detail:'共揭晓了 '+s.history.length+' 轮纸条'};
@@ -41,17 +45,17 @@ function layout(s){
     }
     flush();
   }
-  const history=[...s.history].reverse();
+  const history=[...s.history].reverse(), order=seatOrder(s.members);
   for(const [index,r] of history.entries()){
     ensure(153);
     pages.at(-1).push({rule:true,y});y+=18;
     line('第'+r.round+'轮'+(index===history.length-1?'  ·  最后一轮':''),23,{color:'#82513d',bold:true});
     y+=8;
-    r.words.forEach((word,i)=>{
+    order.forEach(i=>{
       ensure(78);
       const ink=palette[s.members[i].color];
       line(s.members[i].name,19,{indent:19,color:ink,dot:ink,bold:true});
-      line(word,28,{indent:19});y+=10;
+      line(r.words[i],28,{indent:19});y+=10;
     });
     y+=12;
   }
@@ -105,10 +109,11 @@ function asDataURL(blob){
     reader.readAsDataURL(blob);
   });
 }
-export async function openShare(s,notice){
+export async function openShare(s){
   const dialog=document.querySelector('#share-dialog'), img=document.querySelector('#poster-image');
   if(dialog.open)return;
   const actions=document.querySelector('#poster-actions'), nav=document.querySelector('#poster-pages');
+  const message=document.querySelector('#poster-status');
   const pages=layout(s);
   let generation=0, page=0;
   function button(text,handler,style='secondary'){
@@ -118,11 +123,13 @@ export async function openShare(s,notice){
     const pass=++generation;
     const current=()=>dialog.open && pass===generation;
     img.removeAttribute('src');
+    message.textContent='';
     actions.textContent='正在生成…';nav.replaceChildren();
     try{
       const blob=await makeImage(pages,page);
       const dataURL=await asDataURL(blob);
       if(!current())return;
+      img.parentElement.scrollTop=0;
       img.src=dataURL;
       await img.decode();
       if(!current())return;
@@ -137,7 +144,7 @@ export async function openShare(s,notice){
         try{supported=navigator.canShare({files:[file]})}catch{}
         if(supported)actions.append(button('系统分享',async()=>{
           try{await navigator.share({files:[file],title:'想到一块了！'})}
-          catch(err){if(err.name!=='AbortError')notice('可以先保存图片，再发给朋友')}
+          catch(err){if(err.name!=='AbortError')message.textContent='可以先保存图片，再发给朋友'}
         }));
       }
       if(pages.length>1){

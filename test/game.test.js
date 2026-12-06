@@ -77,3 +77,17 @@ test('取消大厅及过期的开局操作',()=>{
   change(room,'a','cancel',{game});assert.equal(view(room,'b').phase,'closed');assert.throws(()=>change(room,'c','join',{}));
   const t=table(2);assert.throws(()=>change(t.room,'a','cancel',{game}));assert.throws(()=>t.act('b','submit','   '));
 });
+
+test('邀请页能区分空位、满房、进行中和已结束，仅向成员显示纸条',()=>{
+  const room=createRoom('a');
+  const status=()=>view(room,'visitor');
+  for(const id of ['b','c','d'])change(room,id,'join',{});
+  assert.equal(status().phase,'full');
+  change(room,'d','leave',{game:room.game});
+  assert.equal(status().phase,'invite');
+  change(room,'e','join',{});
+  change(room,'a','start',{game:room.game});
+  assert.equal(status().phase,'locked');
+  for(const id of room.players)change(room,id,'submit',{game:room.game,round:1,word:'月光'});
+  assert.deepEqual(status(),{phase:'finished',version:room.version});
+});

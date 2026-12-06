@@ -71,10 +71,10 @@ function clientState(room, player) {
   const state=view(room,player);
   if(state.phase==='lobby' && inviteOrigin)state.inviteOrigin=inviteOrigin;
   if(usePolling && state.seat!==undefined){
-    const times=lastSeen.get(room.game) || new Map();
+    const times=lastSeen.get(room.code) || new Map();
     const now=Date.now();
     times.set(player,now);
-    lastSeen.set(room.game,times);
+    lastSeen.set(room.code,times);
     state.sync='poll';
     state.partnerOnline=room.players.every(id=>now-(times.get(id)||0)<presenceWindow);
   }
@@ -135,7 +135,7 @@ const server = http.createServer(async (req,res) => {
         return json(res,201,{id});
       }
       if(path==='/api/rooms/lookup' && body){
-        const code=String(body.code??'').replace(/[\s-]/g,'').toUpperCase();
+        const code=String(body.code??'').normalize('NFKC').replace(/[\s-]/g,'').toUpperCase();
         const found=code.length===8 && byCode.get(code);
         if(!found || found.modified<=Date.now()-day)throw new GameError(404,'找不到房间，请检查房间码');
         return json(res,200,{id:found.id});

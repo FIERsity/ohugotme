@@ -1,4 +1,4 @@
-import {openShare, resultText} from './share.js';
+import {openShare, resultText, seatOrder} from './share.js';
 const app = document.querySelector('#app');
 const feedback = document.querySelector('#message');
 const roomId = location.pathname.match(/^\/r\/([A-Za-z0-9_-]{16})\/?$/)?.[1];
@@ -21,7 +21,7 @@ const endDialog = document.querySelector('#end-dialog');
 const livePhases = new Set(['lobby','write','wait','reveal']);
 const lastRoomKey = 'paper.lastRoom';
 let pendingEnd, presenceTimer, retryTimer, partnerOffline = false, reconnecting = false;
-let polling=false, pollTimer;
+let polling=false, pollInFlight=false, pollTimer, inviteName;
 const escape = text => String(text ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function notice(text) {
   clearTimeout(noticeTimer);
@@ -66,7 +66,10 @@ function drawNotes() {
   function note(x,y,rotation,color,ink,word) {
     g.save(); g.translate(x,y); g.rotate(rotation);
     g.shadowColor='#59452c22';g.shadowBlur=8;g.shadowOffsetY=4;
-    g.fillStyle=color;g.beginPath();g.roundRect(-77,-48,154,96,15);g.fill();g.shadowColor='transparent';
+    g.fillStyle=color;
+    if(g.roundRect){g.beginPath();g.roundRect(-77,-48,154,96,15);g.fill()}
+    else g.fillRect(-77,-48,154,96);
+    g.shadowColor='transparent';
     g.strokeStyle=ink+'20';g.lineWidth=1;g.beginPath();g.moveTo(-52,24);g.lineTo(52,24);g.stroke();
     g.fillStyle=ink;g.textAlign='center';g.textBaseline='middle';g.font='400 38px system-ui, sans-serif';g.fillText(word,0,-4);
     g.restore();
@@ -112,7 +115,7 @@ function rememberRoom(s) {
   } catch {}
 }
 function frame(content, s={}, heading) {
-  const titles={lobby:'等朋友来',invite:'朋友邀请你玩《想到一块了！》',closed:'房间已取消',full:'四个座位都坐满了',locked:'这局已经开始了',stopped:'这局结束了'};
+  const titles={lobby:'等朋友来',invite:'朋友邀请你玩《想到一块了！》',closed:'房间已取消',full:'四个座位都坐满了',locked:'这局已经开始了',finished:'这局已经结束了',done:'本局结果',stopped:'这局结束了'};
   const title=heading || (s.phase==='lobby' && s.members.length===4?'大家到齐了':titles[s.phase]) || ('第'+s.round+'轮');
   const control = livePhases.has(s.phase)
     ? '<button class="room-action" data-action="end-dialog">'+(s.phase==='lobby'?(s.seat===0?'取消房间':'离开房间'):'结束游戏')+'</button>'
@@ -141,10 +144,11 @@ function historyList(s){
   if(!s.history.length)return '';
   const finished=s.phase==='done'||s.phase==='stopped';
   const rows=finished?[...s.history].reverse():s.history;
+  const order=seatOrder(s.members);
   const title=finished?'这局写过的词':'前几轮写了什么';
   return '<section class="past"><h3>'+title+'</h3>'+rows.map(r=>{
     const last=finished && r===rows.at(-1);
-    const entries=r.words.map((word,i)=>'<div class="record-entry">'+label(colors[s.members[i].color],s.members[i].name)+'<span dir="auto" class="usertext">'+escape(word)+'</span></div>').join('');
+    const entries=order.map(i=>'<div class="record-entry">'+label(colors[s.members[i].color],s.members[i].name)+'<span dir="auto" class="usertext">'+escape(r.words[i])+'</span></div>').join('');
     return '<div class="record-round row" data-round="'+r.round+'"><small>第'+r.round+'轮'+(last?' · 最后一轮':'')+'</small><div class="record-words">'+entries+'</div></div>';
   }).join('')+'</section>';
 }
@@ -169,7 +173,7 @@ function lobby(s){
     const content='<span class="seat-tag">'+(i===0?'房主':'玩家')+(own?' · 你':'')+'</span><strong>'+escape(s.members[i].name)+'</strong>'+(own?'<small>改昵称</small>':'');
     return own?'<button class="seat '+color+'" data-action="rename">'+content+'</button>':'<div class="seat '+color+'">'+content+'</div>';
   }).join('');
-  return '<p class="lobby-count">'+s.members.length+' / 4 人入座</p><div class="seats">'+seats+'</div>'+invitePanel(s)+
+  return '<p class="lobby-count">'+s.members.length+' / 4 人入座</p><div class="seats">'+seats+'</div>'+(s.members.length<4?invitePanel(s):'')+
     (s.seat===0?'<button class="primary" data-action="start" '+(s.members.length<2?'disabled':'')+'>开始游戏</button>':'<p class="status">等房主开始游戏…</p>');
 }
 function writeStatus(s){
@@ -179,8 +183,9 @@ function writeStatus(s){
 }
 function scene(s){
   if(s.phase==='lobby')return lobby(s);
-  if(s.phase==='invite')return '<div class="lobbyart">'+art+'</div><label class="field">你的昵称（选填）<input id="join-name" maxlength="32" placeholder="怎么称呼你？" value="'+escape(storedName())+'"></label><div class="lobbyactions">'+primary('join','加入游戏')+'</div>'+rules();
-  if(['closed','full','locked'].includes(s.phase))return '<a class="back" href="/">返回首页</a>';
+  if(s.phase==='invite')return '<div class="lobbyart">'+art+'</div><label class="field">你的昵称（选填）<input id="join-name" maxlength="32" placeholder="怎么称呼你？" value="'+escape(inviteName??storedName())+'"></label><div class="lobbyactions">'+primary('join','加入游戏')+'</div>'+rules();
+  if(s.phase==='full')return '<p class="status">有空位时，这里会自动显示加入按钮。</p><a class="back" href="/">返回首页</a>';
+  if(['closed','finished','locked'].includes(s.phase))return '<a class="back" href="/">返回首页</a>';
   if(s.phase==='done'||s.phase==='stopped'){
     const summary=resultText(s);
     return '<section class="result"><h2>'+escape(summary.title)+'</h2><p class="result-word">'+escape(summary.detail)+'</p></section>'+rematch(s)+historyList(s);
@@ -190,7 +195,7 @@ function scene(s){
   if(s.phase==='write'){
     content='<form id="compose"><label class="composer '+mine+'" for="word">'+label(mine,memberName(s,s.seat))+'<textarea id="word" rows="1" aria-label="写下你想到的词" placeholder="写下你想到的词" required></textarea></label><div class="choices"><button class="primary" type="submit">写好了</button></div></form><p class="status" aria-live="polite" id="other-ready">'+escape(writeStatus(s))+'</p>';
   }else{
-    content='<div class="notes">'+s.members.map((_,i)=>note(s,i)).join('')+'</div>';
+    content='<div class="notes">'+seatOrder(s.members).map(i=>note(s,i)).join('')+'</div>';
     if(s.phase==='wait')content+='<p class="status" role="status">等大家写好…（'+s.ready.filter(Boolean).length+' / '+s.members.length+'）</p>';
     if(s.phase==='reveal'){
       const ahead=s.positions.some(p=>p>s.round-1), votes=s.votes.filter(Boolean).length;
@@ -206,15 +211,18 @@ function update(s) {
   const old=state;
   if(old?.version && s.version && old.version>=s.version)return;
   if(old && old.phase!==s.phase){clearTimeout(noticeTimer);feedback.textContent=''}
+  if(old?.phase==='invite')inviteName=document.querySelector('#join-name')?.value;
   state=s;
-  if(toolsDialog.open && old?.phase!==s.phase)toolsDialog.close();
+  if(toolsDialog.open && (old?.phase!==s.phase || (s.members?.length===4 && toolsContent.querySelector('.invite-line'))))toolsDialog.close();
+  if(old?.game && s.game!==old.game && document.querySelector('#share-dialog').open)document.querySelector('#share-dialog').close();
   rememberRoom(s);
   if(endDialog.open && !validEnd(s))endDialog.close();
   if(s.phase==='write' && old?.phase==='write' && old.game===s.game && old.round===s.round){
     document.querySelector('#other-ready').textContent=writeStatus(s);
-  }else{
+  }else if(old?.phase!=='invite' || s.phase!=='invite'){
     const y=window.scrollY;
-    const anchor = y > 0 && old?.game === s.game
+    const resetScroll=old && (s.game!==old.game || s.round!==old.round || (old.phase!==s.phase && ['done','stopped'].includes(s.phase)));
+    const anchor = y > 0 && !resetScroll && old?.game === s.game
       ? [...app.querySelectorAll('.row[data-round]')].find(row => row.getBoundingClientRect().bottom > 0 && row.getBoundingClientRect().top < innerHeight)
       : null;
     const offset = anchor?.getBoundingClientRect().top;
@@ -228,18 +236,19 @@ function update(s) {
     if(old?.phase==='write' && s.phase!=='write')draft('clear',old);
     if(s.phase==='reveal' && old?.phase!=='reveal')app.querySelector('.notes')?.classList.add('fresh');
     const restored = anchor && app.querySelector('[data-round="'+anchor.dataset.round+'"]');
-    if(restored) window.scrollBy(0,restored.getBoundingClientRect().top-offset);
+    if(resetScroll)window.scrollTo(0,0);
+    else if(restored) window.scrollBy(0,restored.getBoundingClientRect().top-offset);
     else if(old?.round===s.round && y>0)window.scrollTo(0,y);
     drawNotes();
   }
   showPresence();
-  if(s.seat===undefined){reconnecting=false;closeStream()}
-  if(s.seat!==undefined && !stream)connect();
+  if((stream && s.seat===undefined) || (polling && !needsPolling(s)))closeStream();
+  connect();
 }
 function showPresence() {
   const el=document.querySelector('#presence');
   if(!el)return;
-  const away=partnerOffline && state.seat!==undefined && state.phase!=='lobby';
+  const away=partnerOffline && state.seat!==undefined && ['write','wait','reveal'].includes(state.phase);
   el.hidden=!reconnecting && !away;
   el.textContent=reconnecting?'连接中，正在恢复房间…':away?'有玩家暂时离开了，回来后可以继续。':'';
 }
@@ -274,6 +283,9 @@ function closeStream() {
   clearTimeout(pollTimer);
 }
 async function pollRoom() {
+  if(!polling || pollInFlight)return;
+  clearTimeout(pollTimer);
+  pollInFlight=true;
   try {
     const latest=await api(endpoint);
     if(!polling)return;
@@ -281,22 +293,25 @@ async function pollRoom() {
     partnerOffline=latest.partnerOnline===false;
     update(latest);
     showPresence();
-    if(latest.seat===undefined){closeStream();return}
   } catch(err) {
     if(!polling)return;
     if(err.status===404){expired(err.message);return}
     reconnecting=true;
     showPresence();
+  } finally {
+    pollInFlight=false;
+    if(polling)pollTimer=setTimeout(pollRoom,reconnecting || document.hidden || state.seat===undefined ? 3000 : 1500);
   }
-  if(polling)pollTimer=setTimeout(pollRoom,reconnecting || document.hidden ? 3000 : 1500);
 }
+function needsPolling(s){return s.sync==='poll' || s.phase==='invite' || s.phase==='full'}
 function connect(){
-  if(stream || polling || state?.seat===undefined)return;
-  if(state.sync==='poll'){
+  if(stream || polling || !state)return;
+  if(needsPolling(state)){
     polling=true;
     pollTimer=setTimeout(pollRoom,500);
     return;
   }
+  if(state.seat===undefined)return;
   const source=new EventSource(endpoint+'/events');
   stream=source;
   source.addEventListener('presence',e=>{
@@ -324,19 +339,23 @@ async function recoverRoom() {
   try {
     const latest=await api(endpoint);
     update(latest);
-    if(latest.seat===undefined){reconnecting=false;showPresence()}
-    else connect();
+    reconnecting=false;showPresence();connect();
   } catch(err) {
     if(err.status===404)expired(err.message);
     else retryTimer=setTimeout(recoverRoom,3000);
   }
 }
-window.addEventListener('online',recoverRoom);
+function resumeRoom(){
+  if(polling)pollRoom();
+  else recoverRoom();
+}
+window.addEventListener('online',resumeRoom);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)resumeRoom()});
 function expired(message){
   state={phase:'expired'};
   reconnecting=false;
   closeStream();
-  if(endDialog.open)endDialog.close();
+  for(const dialog of document.querySelectorAll('dialog[open]'))dialog.close();
   rememberRoom(state);
   feedback.textContent='';
   app.innerHTML=frame('<a class="back" href="/">返回首页</a>',state,message);
@@ -344,7 +363,7 @@ function expired(message){
 async function act(action){
   if(busy)return;
   if(action==='end-dialog'){askEnd();return}
-  if(action==='share'){await openShare(state,notice);return}
+  if(action==='share'){await openShare(state);return}
   if(action==='enter-code'){
     showTools('用房间码加入','<form id="code-form"><label class="field">房间码<input id="code" maxlength="16" autocapitalize="characters" autocomplete="off" required placeholder="输入 8 位房间码"></label><button class="primary">查找房间</button><p class="status" role="status"></p></form>');
     document.querySelector('#code').focus();return;
@@ -417,7 +436,7 @@ toolsContent.addEventListener('submit',async e=>{
   try{
     if(form.id==='code-form'){
       const {id}=await api('/api/rooms/lookup',{code:form.querySelector('input').value});
-      location.assign('/r/'+id);
+      if(toolsDialog.open && form.isConnected)location.assign('/r/'+id);
     }else{
       const name=form.querySelector('input').value;
       const s=await api(endpoint+'/name',{game:state.game,name});

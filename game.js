@@ -30,8 +30,9 @@ export function change(room, player, action, body) {
   if(room.closed)conflict('这个房间已取消');
   if(action==='join'){
     if(seat>=0)return;
-    if(count>=4)conflict('四个座位都坐满了');
+    if(room.ended)conflict('这局已经结束了');
     if(room.started)conflict('这局已经开始了');
+    if(count>=4)conflict('四个座位都坐满了');
     const name=nickname(body.name);
     room.colors.push([0,1,2,3].find(color=>!room.colors.includes(color)));
     room.names.push(name);
@@ -95,7 +96,7 @@ export function view(room,player){
   const seat=room.players.indexOf(player);
   if(room.closed)return {phase:'closed',version:room.version};
   if(seat<0){
-    const phase=room.players.length===4?'full':room.started?'locked':'invite';
+    const phase=room.ended?'finished':room.started?'locked':room.players.length===4?'full':'invite';
     return {phase,version:room.version};
   }
   const members=room.names.map((name,i)=>({name:name||'玩家'+(room.colors[i]+1),color:room.colors[i]}));
