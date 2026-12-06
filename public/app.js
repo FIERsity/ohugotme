@@ -56,32 +56,10 @@ function storedName(){
 function storeName(name){
   try{localStorage.setItem('paper.nickname',name)}catch{}
 }
-const art = '<canvas class="art" width="780" height="446" role="img" aria-label="黄、蓝、绿、粉四张纸条，都写着晚风"></canvas>';
-function drawNotes() {
-  const canvas = app.querySelector('canvas');
-  if (!canvas) return;
-  const g = canvas.getContext('2d');
-  g.setTransform(2,0,0,2,0,0);
-  g.clearRect(0,0,390,223);
-  function note(x,y,rotation,color,ink,word) {
-    g.save(); g.translate(x,y); g.rotate(rotation);
-    g.shadowColor='#59452c22';g.shadowBlur=8;g.shadowOffsetY=4;
-    g.fillStyle=color;
-    if(g.roundRect){g.beginPath();g.roundRect(-67,-39,134,78,15);g.fill()}
-    else g.fillRect(-67,-39,134,78);
-    g.shadowColor='transparent';
-    g.strokeStyle=ink+'20';g.lineWidth=1;g.beginPath();g.moveTo(-45,20);g.lineTo(45,20);g.stroke();
-    g.fillStyle=ink;g.textAlign='center';g.textBaseline='middle';g.font='400 32px system-ui, sans-serif';g.fillText(word,0,-4);
-    g.restore();
-  }
-  note(112,60,-.08,'#f8e8ba','#574735','晚风');
-  note(255,62,.065,'#dcebf0','#405255','晚风');
-  note(123,147,.055,'#dfeedd','#445746','晚风');
-  note(267,151,-.06,'#f3dfe4','#614953','晚风');
-}
+const illustration = new URL('./assets/writing-notes.webp', import.meta.url);
+const art = '<img class="art" width="1200" height="800" src="'+illustration.href+'" alt="铅笔在淡黄纸条上写字，钢笔在淡蓝纸条上写字">';
 function home() {
   app.innerHTML='<section class="home"><div class="homecopy"><h1>想到一块了！</h1><p class="about"><span>2–4 人一起玩，各自写下一个词。</span><span>看看第几轮能想到一块！</span></p><div class="home-actions">'+primary('create','和朋友玩')+secondary('enter-code','输入房间码')+'</div></div>'+art+'</section>'+rules();
-  drawNotes();
   offerResume();
 }
 function rules() {
@@ -241,7 +219,6 @@ function update(s) {
     if(resetScroll)window.scrollTo(0,0);
     else if(restored) window.scrollBy(0,restored.getBoundingClientRect().top-offset);
     else if(old?.round===s.round && y>0)window.scrollTo(0,y);
-    drawNotes();
   }
   showPresence();
   if((stream && s.seat===undefined) || (polling && !needsPolling(s)))closeStream();

@@ -31,8 +31,8 @@ const listeners = new Map();
 const usePolling = process.env.ROOM_SYNC === 'poll';
 const lastSeen = new Map();
 const presenceWindow = 15_000;
-const types = { html:'text/html', js:'text/javascript', css:'text/css', woff2:'font/woff2', png:'image/png' };
-const assets = new Map(['/index.html','/app.js','/share.js','/style.css','/assets/soft-ui.woff2','/assets/icon.png'].map(path => [path, readFileSync(resolve(root, 'public' + path))]));
+const types = { html:'text/html', js:'text/javascript', css:'text/css', woff2:'font/woff2', png:'image/png', webp:'image/webp' };
+const assets = new Map(['/index.html','/app.js','/share.js','/style.css','/assets/soft-ui.woff2','/assets/icon.png','/assets/brand.png','/assets/writing-notes.webp'].map(path => [path, readFileSync(resolve(root, 'public' + path))]));
 // A shared release directory keeps the entry module, its relative imports and CSS fonts together.
 const releaseHash = createHash('sha256');
 for (const [path, bytes] of assets) releaseHash.update(path).update(bytes);
@@ -166,7 +166,8 @@ const server = http.createServer(async (req,res) => {
     const file = page ? '/index.html' : versioned ? path.slice(assetBase.length) : path;
     if (!assets.has(file) || (versioned && file === '/index.html') || !['GET','HEAD'].includes(req.method)) throw new GameError(404,'页面不存在');
     res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' data:; script-src 'self'; style-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'");
-    res.writeHead(200,{'Content-Type':types[file.split('.').pop()] + (file.endsWith('.woff2') || file.endsWith('.png') ? '' : '; charset=utf-8'), 'Cache-Control':versioned ? 'public, max-age=31536000, immutable' : 'no-store'});
+    const mime=types[file.split('.').pop()];
+    res.writeHead(200,{'Content-Type':mime + (mime.startsWith('text/') ? '; charset=utf-8' : ''), 'Cache-Control':versioned ? 'public, max-age=31536000, immutable' : 'no-store'});
     res.end(req.method === 'HEAD' ? undefined : assets.get(file));
   } catch (err) {
     if (!(err instanceof GameError)) console.error(err);
