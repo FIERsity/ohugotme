@@ -1,91 +1,79 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { change, createRoom, view } from '../game.js';
+import {change, createRoom, restoreRoom, view} from '../game.js';
 
-function pair() {
-  const room = createRoom('a');
-  change(room,'b','join',{});
-  function act(who,action,word) {
-    const s=view(room,who);
-    change(room,who,action,{game:s.game,round:s.round,word});
+function table(count=4){
+  const room=createRoom('a','阿青'), people=['a','b','c','d'].slice(0,count);
+  function act(who,action,word){
+    const {game,round}=view(room,who);change(room,who,action,{game,round,word});
   }
-  return {room,act};
+  for(const who of people.slice(1))change(room,who,'join',{name:who.toUpperCase()});
+  act('a','start');
+  return {room,act,people};
 }
-test('未揭晓的词只对作者可见，重试不能换词',()=>{
-  const {room,act}=pair();
-  act('a','submit','晚风𠮷🍊');
-  act('a','submit','晚风𠮷🍊');
-  assert.throws(()=>act('a','submit','另一张'));
-  assert(!JSON.stringify(view(room,'b')).includes('晚风'));
-  assert.equal(view(room,'b').otherReady,true);
-  assert.deepEqual(view(room,'c'),{phase:'full'});
-  assert.throws(()=>change(room,'c','join',{}));
-  act('b','submit','微风');
-  assert.equal(view(room,'b').other,'晚风𠮷🍊');
+test('四个座位、昵称和房主开局；离开大厅后其他人的颜色不变',()=>{
+  const room=createRoom('a');
+  const body={game:room.game};
+  assert.throws(()=>change(room,'a','start',body));
+  for(const id of ['b','c','d'])change(room,id,'join',{name:id});
+  assert.deepEqual(view(room,'z').phase,'full');
+  assert.throws(()=>change(room,'z','join',{}));assert.throws(()=>change(room,'b','cancel',body));
+  assert.throws(()=>change(room,'b','start',body));
+  change(room,'c','name',{...body,name:' 三三 '});change(room,'b','leave',body);
+  assert.deepEqual(view(room,'c').members[1],{name:'三三',color:2});
+  change(room,'e','join',{});assert.equal(view(room,'e').members.at(-1).color,1);
+  change(room,'a','start',body);assert.throws(()=>change(room,'z','join',{}));
+  assert.throws(()=>change(room,'c','name',{game:room.game,name:'new'}));
 });
-test('分别推进，旧回合不能回写或越过另一位玩家结束游戏',()=>{
-  const {room,act}=pair();
-  act('a','submit','一');act('b','submit','二');
-  act('a','agree');act('b','next');act('b','submit','三');
-  assert.equal(view(room,'a').phase,'reveal');
-  assert.equal(view(room,'a').voted,false);
-  assert(!JSON.stringify(view(room,'a')).includes('三'));
-  assert.throws(()=>act('a','agree'));
-  act('a','next');
-  assert.throws(()=>change(room,'a','submit',{game:room.game,round:1,word:'旧'}));
-  act('a','submit',' 三 ');
-  assert.equal(view(room,'b').phase,'done');
-  assert.equal(view(room,'b').history.length,1);
-});
-test('双方认可后才能结束，双方同意后才能开始一局新游戏',()=>{
-  const {room,act}=pair();
-  assert.throws(()=>act('a','submit','  '));
-  act('a','submit','下班');act('b','submit','放工');act('a','agree');
-  assert.equal(view(room,'b').otherVoted,true);
-  act('a','agree');assert.equal(view(room,'a').phase,'reveal');
-  act('b','agree');assert.equal(view(room,'a').phase,'done');
+for(const n of [2,3,4]){
+  test(n+' 人每轮收齐后再揭晓，最后一轮也进入记录',()=>{
+    const {room,act,people}=table(n);
+    for(const id of people.slice(0,-1))act(id,'submit',' 唯一的秘密🍊 ');
+    const last=people.at(-1);
+    assert(!JSON.stringify(view(room,last)).includes('秘密'));
+    assert(!JSON.stringify(view(room,'访客')).includes('秘密'));
+    act(people[0],'submit',' 唯一的秘密🍊 ');
+    assert.throws(()=>act(people[0],'submit','换词'));
+    act(last,'submit','不一样');
+    assert.equal(view(room,last).phase,'reveal');
+    for(const id of people)act(id,'next');
+    for(const id of people)act(id,'submit',id==='a'?' 晚风 ':'晚风');
+    for(const id of people){
+      const s=view(room,id);
+      assert.equal(s.phase,'done');assert.deepEqual(s.history.map(r=>r.round),[2,1]);
+      assert.equal(s.history[0].words.length,n);assert.equal(s.history[1].words.at(-1),'不一样');
+    }
+  });
+}
+test('认可和重开必须全票，可以撤回，旧局提交不能污染新局',()=>{
+  const {room,act,people}=table();
+  people.forEach(id=>act(id,'submit',id));
+  act('a','agree');act('a','unvote');['b','c','d'].forEach(id=>act(id,'agree'));
+  assert.equal(view(room,'a').phase,'reveal');act('a','agree');
+  assert.deepEqual(view(room,'a').history[0].words,people);
   const last=room.game;
-  act('b','again');assert.equal(view(room,'a').phase,'done');
-  act('a','again');assert.notEqual(last,room.game);
-  assert.equal(view(room,'b').round,1);assert.equal(view(room,'a').phase,'write');
-  assert.throws(()=>change(room,'a','submit',{game:last,round:1,word:'旧'}));
+  act('a','again');act('a','unready');['b','c','d'].forEach(id=>act(id,'again'));
+  assert.equal(view(room,'b').phase,'done');act('a','again');
+  assert.equal(view(room,'a').phase,'write');assert.notEqual(room.game,last);
+  assert.throws(()=>change(room,'b','submit',{game:last,round:1,word:'旧'}));
 });
-
-test('各自停在不同轮次时结束，双方只看到已经共同揭晓的回合',()=>{
-  const {room,act}=pair();
-  act('a','submit','黄昏');act('b','submit','散步');
-  act('a','next');act('a','submit','这张没有揭晓');
-  assert.throws(()=>change(room,'c','stop',{game:room.game,round:1}));
-  act('b','stop');
-  for (const who of ['a','b']) {
-    const s=view(room,who);
-    assert.equal(s.phase,'stopped');assert.equal(s.byYou,who==='b');
-    assert.equal(s.history.length,1);assert.equal(s.history[0].round,1);
-    assert(!JSON.stringify(s).includes('这张没有揭晓'));
-  }
-  assert(!JSON.stringify(room).includes('这张没有揭晓'));
-  assert.throws(()=>act('a','submit','补交'));
-  act('a','again');act('a','unready');act('b','again');
-  assert.equal(view(room,'a').again,false);act('a','again');
-  assert.equal(view(room,'a').phase,'write');
+test('各自进入下一轮；提前结束只导出已揭晓内容',()=>{
+  const {room,act,people}=table();
+  people.forEach(id=>act(id,'submit',id));act('a','agree');act('b','next');
+  act('b','submit','私人纸条');assert.throws(()=>act('a','agree'));
+  const s=view(room,'c');assert(!s.votes.some(Boolean));assert.equal(s.phase,'reveal');
+  assert(!JSON.stringify(s).includes('私人纸条'));act('c','stop');
+  assert.equal(view(room,'b').history.length,1);assert(!JSON.stringify(room).includes('私人纸条'));
 });
-test('取消空房使旧邀请失效，同时加入的朋友不会被误踢',()=>{
-  const room=createRoom('host'), body={game:room.game};
-  assert.throws(()=>change(room,'guest','cancel',body));
-  change(room,'host','cancel',body);
-  assert.equal(view(room,'host').phase,'closed');assert.equal(view(room,'guest').phase,'closed');
-  assert.throws(()=>change(room,'guest','join',{}));
-  const {room:active,act}=pair();
-  assert.throws(()=>act('a','cancel'));
-  act('a','stop');assert.equal(view(active,'b').history.length,0);
+test('旧双人存档按原进度恢复；旧单人房可邀请四人',()=>{
+  const old={players:['a','b'],version:3,game:'old',positions:[0,0],rounds:[{words:['秘密',null],votes:[false,false]}],ended:false,again:[false,false]};
+  restoreRoom(old);assert.equal(view(old,'b').phase,'write');assert(!JSON.stringify(view(old,'b')).includes('秘密'));
+  change(old,'b','submit',{game:'old',round:1,word:'秘密'});assert.equal(view(old,'b').history.length,1);
+  const lobby=restoreRoom({players:['a'],version:1,game:'old'});assert.equal(view(lobby,'a').phase,'lobby');
+  change(lobby,'b','join',{});change(lobby,'a','start',{game:'old'});assert.equal(view(lobby,'a').phase,'write');
 });
-test('结束与揭晓以先到的操作为准，已有房间支持新增操作',()=>{
-  const {room,act}=pair();
-  delete room.stoppedBy;
-  act('a','submit','一样');act('b','submit','一样');
-  assert.throws(()=>act('a','stop'));assert.equal(view(room,'a').phase,'done');
-  act('a','again');act('b','again');
-  act('a','submit','近');act('b','submit','远');act('a','agree');act('a','unvote');
-  assert.equal(view(room,'b').otherVoted,false);
-  act('a','stop');assert.equal(view(room,'a').history[0].own,'近');
+test('取消大厅及过期的开局操作',()=>{
+  const room=createRoom('a'), game=room.game;change(room,'b','join',{});
+  change(room,'a','cancel',{game});assert.equal(view(room,'b').phase,'closed');assert.throws(()=>change(room,'c','join',{}));
+  const t=table(2);assert.throws(()=>change(t.room,'a','cancel',{game}));assert.throws(()=>t.act('b','submit','   '));
 });

@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="zh-CN"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#faf8f1"><meta name="description" content="两个人各自写下一个心里的词，看看第几轮能想到一块！">
+<meta name="theme-color" content="#faf8f1"><meta name="description" content="大家各自写下一个心里的词，看看第几轮能想到一块！">
 <title>想到一块了！</title><link rel="icon" href="/assets/icon.png">
 <link rel="preload" as="font" type="font/woff2" href="/assets/soft-ui.woff2" crossorigin>
 <link rel="stylesheet" href="/style.css"><script type="module" src="/app.js"></script>
@@ -11,6 +11,15 @@
 <dialog id="end-dialog" aria-labelledby="end-title" aria-describedby="end-detail">
   <h2 id="end-title"></h2><p id="end-detail"></p>
   <div class="choices"><button class="secondary" id="dismiss" autofocus>继续玩</button><button class="primary" id="confirm-end"></button></div>
+</dialog>
+<dialog id="room-tools" aria-labelledby="tools-title">
+  <h2 id="tools-title"></h2><div id="tools-content"></div>
+  <button class="quiet" id="tools-close">关闭</button>
+</dialog>
+<dialog id="share-dialog" aria-labelledby="share-title">
+  <header class="share-head"><h2 id="share-title">分享这局</h2><button class="quiet" id="share-close">关闭</button></header>
+  <div class="poster-preview"><img id="poster-image" alt="本局纸条分享图"></div>
+  <div id="poster-pages"></div><div class="choices" id="poster-actions"></div>
 </dialog>
 <div id="message" role="status" aria-live="polite"></div>
 <noscript>请启用 JavaScript 再打开游戏。</noscript>

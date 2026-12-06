@@ -1,3 +1,4 @@
+import {openShare, resultText} from './share.js';
 const app = document.querySelector('#app');
 const feedback = document.querySelector('#message');
 const roomId = location.pathname.match(/^\/r\/([A-Za-z0-9_-]{16})\/?$/)?.[1];
@@ -6,6 +7,8 @@ let state, stream, busy = false, noticeTimer;
 function setBusy(value) {
   busy=value;
   for(const button of app.querySelectorAll('button'))button.disabled=value;
+  const start=app.querySelector('[data-action="start"]');
+  if(start)start.disabled=value || state.members.length<2;
   syncInput();
 }
 function syncInput() {
@@ -38,6 +41,21 @@ async function api(url, body) {
 }
 const primary = (action,label) => '<button class="primary" data-action="'+action+'">'+label+'</button>';
 const secondary = (action,label) => '<button class="secondary" data-action="'+action+'">'+label+'</button>';
+const colors=['yellow','blue','green','pink'];
+const toolsDialog=document.querySelector('#room-tools');
+const toolsContent=document.querySelector('#tools-content');
+document.querySelector('#tools-close').onclick=()=>toolsDialog.close();
+function showTools(title,content){
+  document.querySelector('#tools-title').textContent=title;
+  toolsContent.innerHTML=content;
+  toolsDialog.showModal();
+}
+function storedName(){
+  try{return localStorage.getItem('paper.nickname')||''}catch{return ''}
+}
+function storeName(name){
+  try{localStorage.setItem('paper.nickname',name)}catch{}
+}
 const art = '<canvas class="art" width="780" height="446" role="img" aria-label="淡蓝和淡黄的两张纸条，都写着晚风"></canvas>';
 function drawNotes() {
   const canvas = app.querySelector('canvas');
@@ -57,12 +75,12 @@ function drawNotes() {
   note(250,135,.105,'#f8e8ba','#574735','晚风');
 }
 function home() {
-  app.innerHTML='<section class="home"><div class="homecopy"><h1>想到一块了！</h1><p class="about"><span>两个人各自写下一个心里的词，</span><span>看看第几轮能想到一块！</span></p><div class="home-actions">'+primary('create','和朋友玩')+'</div></div>'+art+'</section>'+rules();
+  app.innerHTML='<section class="home"><div class="homecopy"><h1>想到一块了！</h1><p class="about"><span>大家各自写下一个心里的词，</span><span>看看第几轮能想到一块！</span></p><div class="home-actions">'+primary('create','和朋友玩')+secondary('enter-code','输入房间码')+'</div></div>'+art+'</section>'+rules();
   drawNotes();
   offerResume();
 }
 function rules() {
-  return '<details class="rules"><summary>怎么玩</summary><p>两个人各自写一个心里想着的词，都写好后一起揭晓。</p><p>直到两人想到一块了！</p></details>';
+  return '<details class="rules"><summary>怎么玩</summary><p>大家各自写一个心里想着的词，都写好后一起揭晓。</p><p>直到大家想到一块了！</p></details>';
 }
 async function offerResume() {
   try {
@@ -94,10 +112,10 @@ function rememberRoom(s) {
   } catch {}
 }
 function frame(content, s={}, heading) {
-  const titles={lobby:'等朋友来',invite:'朋友邀请你玩《想到一块了！》',closed:'房间已取消',full:'房间已经有两个人了',stopped:'这局结束了'};
-  const title=heading || titles[s.phase] || ('第'+s.round+'轮');
+  const titles={lobby:'等朋友来',invite:'朋友邀请你玩《想到一块了！》',closed:'房间已取消',full:'四个座位都坐满了',locked:'这局已经开始了',stopped:'这局结束了'};
+  const title=heading || (s.phase==='lobby' && s.members.length===4?'大家到齐了':titles[s.phase]) || ('第'+s.round+'轮');
   const control = livePhases.has(s.phase)
-    ? '<button class="room-action" data-action="end-dialog">'+(s.phase==='lobby'?'取消房间':'结束游戏')+'</button>'
+    ? '<button class="room-action" data-action="end-dialog">'+(s.phase==='lobby'?(s.seat===0?'取消房间':'离开房间'):'结束游戏')+'</button>'
     : '';
   return '<article class="room"><header class="roomhead"><h1>'+escape(title)+'</h1>'+control+'</header><p id="presence" class="presence" role="status" hidden></p>'+content+'</article>';
 }
@@ -106,65 +124,94 @@ function draft(op,s,value) {
   try { const key=draftKey(s); if(op==='get')return sessionStorage.getItem(key)||''; if(op==='set')sessionStorage.setItem(key,value);else sessionStorage.removeItem(key); } catch {}
   return '';
 }
-function label(color,who) {return '<span class="label '+color+'"><i class="dot"></i>'+who+'</span>'}
-function note(color,who,word) {
-  const content=word === null ? '<span aria-label="尚未揭晓" class="fold"></span>' : '<div dir="auto" class="word '+(Array.from(word).length>8?'long':'')+'">'+escape(word)+'</div>';
-  return '<div class="note '+color+(word === null ? ' unopened':'')+'">'+label(color,who)+content+'</div>';
+function label(color,who) {
+  return '<span class="label '+color+'"><i class="dot"></i>'+escape(who)+'</span>';
 }
-function historyList(s,mine,theirs) {
+function memberName(s,i){
+  return s.members[i].name+(i===s.seat?'（你）':'');
+}
+function note(s,i){
+  const word=s.words[i], color=colors[s.members[i].color];
+  const hidden=word===null;
+  const content=hidden ? '<span class="hidden-word">'+(s.ready[i]?'已写好':'还在想')+'</span>'
+    : '<div dir="auto" class="word '+(Array.from(word).length>8?'long':'')+'">'+escape(word)+'</div>';
+  return '<div class="note '+color+'">'+label(color,memberName(s,i))+content+'</div>';
+}
+function historyList(s){
   if(!s.history.length)return '';
-  const entry=(color,word)=>'<span class="entry '+color+'"><i class="dot"></i><span dir="auto" class="usertext">'+escape(word)+'</span></span>';
-  const title=s.phase==='stopped'?'这局写过的词':'前几轮写了什么';
-  return '<section class="past"><h3>'+title+'</h3><div class="row history-labels"><small>轮次</small>'+label(mine,'你')+label(theirs,'对方')+'</div>'+s.history.map(r=>'<div class="row" data-round="'+r.round+'"><small>第'+r.round+'轮</small>'+entry(mine,r.own)+entry(theirs,r.other)+'</div>').join('')+'</section>';
+  const finished=s.phase==='done'||s.phase==='stopped';
+  const rows=finished?[...s.history].reverse():s.history;
+  const title=finished?'这局写过的词':'前几轮写了什么';
+  return '<section class="past"><h3>'+title+'</h3>'+rows.map(r=>{
+    const last=finished && r===rows.at(-1);
+    const entries=r.words.map((word,i)=>'<div class="record-entry">'+label(colors[s.members[i].color],s.members[i].name)+'<span dir="auto" class="usertext">'+escape(word)+'</span></div>').join('');
+    return '<div class="record-round row" data-round="'+r.round+'"><small>第'+r.round+'轮'+(last?' · 最后一轮':'')+'</small><div class="record-words">'+entries+'</div></div>';
+  }).join('')+'</section>';
 }
-function rematch(s) {
-  const message=s.again?'等对方加入下一局…':s.otherAgain?'对方想再玩一局':'';
+function rematch(s){
+  const n=s.rematchVotes.filter(Boolean).length;
+  const message=n?'想再玩一局：'+n+' / '+s.members.length+' 人':'';
   return (message?'<p class="status">'+message+'</p>':'')+'<div class="choices">'+
-    (s.again?secondary('unready','取消等待'):primary('again','再玩一局'))+
+    primary('share','分享这局')+(s.again?secondary('unready','取消等待'):secondary('again','再玩一局'))+
     '<a class="quiet" href="/">返回首页</a></div>';
 }
-function scene(s) {
-  if(s.phase==='lobby')return '<div class="lobbyart">'+art+'</div><input class="url" aria-label="邀请链接" readonly value="'+escape((s.inviteOrigin || location.origin)+'/r/'+roomId)+'"><div class="lobbyactions">'+primary('copy','复制邀请链接')+'</div>';
-  if(s.phase==='invite')return '<div class="lobbyart">'+art+'</div><div class="lobbyactions">'+primary('join','加入游戏')+'</div>'+rules();
-  if(s.phase==='closed' || s.phase==='full')return '<a class="back" href="/">返回首页</a>';
-  const mine=s.seat===0?'yellow':'blue',theirs=s.seat===0?'blue':'yellow';
-  if(s.phase==='stopped') {
-    const count=s.history.length;
-    return '<p class="status">'+(s.byYou?'你':'对方')+'结束了游戏。'+
-      (count?'你们一共揭晓了 '+count+' 轮纸条。':'这一局还没有揭晓的纸条。')+'</p>'+
-      rematch(s)+historyList(s,mine,theirs);
+function formattedCode(code){return code.slice(0,4)+' '+code.slice(4)}
+function invitePanel(s){
+  const url=(s.inviteOrigin || location.origin)+'/r/'+roomId;
+  return '<div class="invite-line"><span>房间码</span><b>'+escape(formattedCode(s.code))+'</b>'+secondary('copy-code','复制房间码')+'</div>'+
+    '<input class="url" aria-label="邀请链接" readonly value="'+escape(url)+'"><div class="choices">'+secondary('copy','复制邀请链接')+'</div>';
+}
+function lobby(s){
+  const seats=colors.map((color,c)=>{
+    const i=s.members.findIndex(m=>m.color===c);
+    if(i<0)return '<button class="seat vacant '+color+'" data-action="invite" aria-label="邀请朋友到空位"><span aria-hidden="true">＋</span>邀请朋友</button>';
+    const own=i===s.seat;
+    const content='<span class="seat-tag">'+(i===0?'房主':'玩家')+(own?' · 你':'')+'</span><strong>'+escape(s.members[i].name)+'</strong>'+(own?'<small>改昵称</small>':'');
+    return own?'<button class="seat '+color+'" data-action="rename">'+content+'</button>':'<div class="seat '+color+'">'+content+'</div>';
+  }).join('');
+  return '<p class="lobby-count">'+s.members.length+' / 4 人入座</p><div class="seats">'+seats+'</div>'+invitePanel(s)+
+    (s.seat===0?'<button class="primary" data-action="start" '+(s.members.length<2?'disabled':'')+'>开始游戏</button>':'<p class="status">等房主开始游戏…</p>');
+}
+function writeStatus(s){
+  const names=s.members.filter((m,i)=>i!==s.seat && s.ready[i]).map(m=>m.name);
+  if(names.length)return names.join('、')+'已经写好了……';
+  return s.positions.some(p=>p<s.round-1)?'还有人在看上一轮的纸条':'';
+}
+function scene(s){
+  if(s.phase==='lobby')return lobby(s);
+  if(s.phase==='invite')return '<div class="lobbyart">'+art+'</div><label class="field">你的昵称（选填）<input id="join-name" maxlength="32" placeholder="怎么称呼你？" value="'+escape(storedName())+'"></label><div class="lobbyactions">'+primary('join','加入游戏')+'</div>'+rules();
+  if(['closed','full','locked'].includes(s.phase))return '<a class="back" href="/">返回首页</a>';
+  if(s.phase==='done'||s.phase==='stopped'){
+    const summary=resultText(s);
+    return '<section class="result"><h2>'+escape(summary.title)+'</h2><p class="result-word">'+escape(summary.detail)+'</p></section>'+rematch(s)+historyList(s);
   }
+  const mine=colors[s.members[s.seat].color];
   let content='';
   if(s.phase==='write'){
-    content+='<form id="compose"><label class="composer '+mine+'" for="word">'+label(mine,'你')+'<textarea id="word" rows="1" aria-label="写下你想到的词" placeholder="写下你想到的词" required></textarea></label><div class="choices"><button class="primary" type="submit">写好了</button></div></form><p class="status" aria-live="polite" id="other-ready">'+(s.otherReady?'对方已经写好了……':'')+'</p>';
+    content='<form id="compose"><label class="composer '+mine+'" for="word">'+label(mine,memberName(s,s.seat))+'<textarea id="word" rows="1" aria-label="写下你想到的词" placeholder="写下你想到的词" required></textarea></label><div class="choices"><button class="primary" type="submit">写好了</button></div></form><p class="status" aria-live="polite" id="other-ready">'+escape(writeStatus(s))+'</p>';
   }else{
-    content+='<div class="notes">'+note(mine,'你',s.own)+note(theirs,'对方',s.other)+'</div>';
-    if(s.phase==='wait')content+='<p class="status" role="status">'+(s.otherBehind?'你写好了，等对方进入这一轮…':'等对方写好…')+'</p>';
-    if(s.phase==='reveal') {
-      if(s.otherAhead)content+='<p class="status" role="status">对方已进入下一轮</p>';
-      else if(s.otherVoted)content+='<p class="status" role="status">对方觉得你们想到一块了</p>';
-      else if(s.voted)content+='<p class="status" role="status">等对方确认…</p>';
-      const choices=s.otherVoted
-        ? primary('agree','我也觉得')+secondary('next','写下一轮')
-        : primary('next','写下一轮')+(s.voted?secondary('unvote','撤回认可'):!s.otherAhead?secondary('agree','我觉得我们想到一块了'):'');
-      content+='<div class="choices">'+choices+'</div>';
-    }
-    if(s.phase==='done'){
-      content+='<p class="victory" role="status">想到一块了</p>';
-      content+=rematch(s);
+    content='<div class="notes">'+s.members.map((_,i)=>note(s,i)).join('')+'</div>';
+    if(s.phase==='wait')content+='<p class="status" role="status">等大家写好…（'+s.ready.filter(Boolean).length+' / '+s.members.length+'）</p>';
+    if(s.phase==='reveal'){
+      const ahead=s.positions.some(p=>p>s.round-1), votes=s.votes.filter(Boolean).length;
+      if(ahead)content+='<p class="status">已经有人进入下一轮</p>';
+      else if(votes)content+='<p class="status">觉得想到一块了：'+votes+' / '+s.members.length+' 人</p>';
+      const agree=s.votes[s.seat]?secondary('unvote','撤回认可'):votes?primary('agree','我也觉得'):secondary('agree','我觉得我们想到一块了');
+      content+='<div class="choices">'+(votes && !s.votes[s.seat]?agree+secondary('next','写下一轮'):primary('next','写下一轮')+(ahead?'':agree))+'</div>';
     }
   }
-  return content+historyList(s,mine,theirs);
+  return content+historyList(s);
 }
 function update(s) {
   const old=state;
   if(old?.version && s.version && old.version>=s.version)return;
   if(old && old.phase!==s.phase){clearTimeout(noticeTimer);feedback.textContent=''}
   state=s;
+  if(toolsDialog.open && old?.phase!==s.phase)toolsDialog.close();
   rememberRoom(s);
   if(endDialog.open && !validEnd(s))endDialog.close();
   if(s.phase==='write' && old?.phase==='write' && old.game===s.game && old.round===s.round){
-    document.querySelector('#other-ready').textContent=s.otherReady?'对方已经写好了……':'';
+    document.querySelector('#other-ready').textContent=writeStatus(s);
   }else{
     const y=window.scrollY;
     const anchor = y > 0 && old?.game === s.game
@@ -186,7 +233,7 @@ function update(s) {
     drawNotes();
   }
   showPresence();
-  if(s.phase==='closed'){reconnecting=false;closeStream()}
+  if(s.seat===undefined){reconnecting=false;closeStream()}
   if(s.seat!==undefined && !stream)connect();
 }
 function showPresence() {
@@ -194,19 +241,20 @@ function showPresence() {
   if(!el)return;
   const away=partnerOffline && state.seat!==undefined && state.phase!=='lobby';
   el.hidden=!reconnecting && !away;
-  el.textContent=reconnecting?'连接中，正在恢复房间…':away?'对方暂时离开了，回来后可以继续。':'';
+  el.textContent=reconnecting?'连接中，正在恢复房间…':away?'有玩家暂时离开了，回来后可以继续。':'';
 }
 function validEnd(s) {
   return pendingEnd && livePhases.has(s.phase) && s.game===pendingEnd.game &&
-    s.round===pendingEnd.round && (s.phase==='lobby')===(pendingEnd.action==='cancel');
+    s.round===pendingEnd.round && (s.phase==='lobby')===(pendingEnd.action!=='stop');
 }
 function askEnd() {
   const lobby=state.phase==='lobby';
-  pendingEnd={action:lobby?'cancel':'stop',game:state.game,round:state.round};
-  document.querySelector('#end-title').textContent=lobby?'取消这个房间？':'结束这一局？';
-  document.querySelector('#end-detail').textContent=lobby?'取消后，朋友的邀请链接会失效。':'两个人的游戏都会结束。已经揭晓的纸条可以回看，还没揭晓的词会收起。';
+  const leaving=lobby && state.seat!==0;
+  pendingEnd={action:lobby?(leaving?'leave':'cancel'):'stop',game:state.game,round:state.round};
+  document.querySelector('#end-title').textContent=leaving?'离开这个房间？':lobby?'取消这个房间？':'结束这一局？';
+  document.querySelector('#end-detail').textContent=leaving?'你的座位会空出来，可以通过房间码重新加入。':lobby?'取消后，朋友的邀请链接会失效。':'所有人的这局游戏都会结束。已经揭晓的纸条可以回看，还没揭晓的词会收起。';
   document.querySelector('#dismiss').textContent=lobby?'继续等朋友':'继续玩';
-  document.querySelector('#confirm-end').textContent=lobby?'确认取消':'确认结束';
+  document.querySelector('#confirm-end').textContent=leaving?'确认离开':lobby?'确认取消':'确认结束';
   endDialog.showModal();
 }
 document.querySelector('#dismiss').onclick=()=>endDialog.close();
@@ -296,32 +344,45 @@ function expired(message){
 async function act(action){
   if(busy)return;
   if(action==='end-dialog'){askEnd();return}
-  if(action==='copy'){
-    const input=app.querySelector('.url');
-    const button=app.querySelector('[data-action="copy"]');
-    const copied=()=>{
-      if(!button.isConnected)return;
-      button.setAttribute('aria-live','polite');
-      button.textContent='已复制邀请链接';
-      setTimeout(()=>{if(button.isConnected)button.textContent='复制邀请链接'},2200);
-    };
-    try {await navigator.clipboard.writeText(input.value);copied()}
+  if(action==='share'){await openShare(state,notice);return}
+  if(action==='enter-code'){
+    showTools('用房间码加入','<form id="code-form"><label class="field">房间码<input id="code" maxlength="16" autocapitalize="characters" autocomplete="off" required placeholder="输入 8 位房间码"></label><button class="primary">查找房间</button><p class="status" role="status"></p></form>');
+    document.querySelector('#code').focus();return;
+  }
+  if(action==='invite'){showTools('邀请朋友',invitePanel(state)+'<p role="status"></p>');return}
+  if(action==='rename'){
+    showTools('你的昵称','<form id="name-form"><label class="field">昵称<input id="new-name" maxlength="32" value="'+escape(state.members[state.seat].name)+'"></label><button class="primary">保存昵称</button><p class="status" role="status"></p></form>');
+    document.querySelector('#new-name').select();return;
+  }
+  if(action==='copy'||action==='copy-code'){
+    const panel=toolsDialog.open?toolsContent:app;
+    const input=panel.querySelector('.url');
+    const value=action==='copy-code'?state.code:input.defaultValue;
+    const status=panel===toolsContent?panel.querySelector('[role="status"]'):null;
+    function report(message){
+      if(status?.isConnected && toolsDialog.open)status.textContent=message;
+      else notice(message);
+    }
+    try {await navigator.clipboard.writeText(value);report(action==='copy-code'?'房间码已复制':'邀请链接已复制')}
     catch {
-      if(!input.isConnected)return;
-      input.focus();input.select();
-      let success=false;
-      try {success=document.execCommand('copy')} catch {}
-      if(success)copied();else notice('已选中链接，可以复制了');
+      input.value=value;input.focus();input.select();
+      let copied=false;try{copied=document.execCommand('copy')}catch{}
+      if(copied)input.value=input.defaultValue;
+      else input.addEventListener('blur',()=>{input.value=input.defaultValue},{once:true});
+      report(copied?'已复制':'已选中，可以手动复制');
     }
     return;
   }
   setBusy(true);
   let openInput=false;
   try{
-    if(action==='create'){const {id}=await api('/api/rooms',{});location.assign('/r/'+id);return}
+    if(action==='create'){const {id}=await api('/api/rooms',{name:storedName()});location.assign('/r/'+id);return}
     const body={game:state.game,round:state.round};
+    if(action==='join')body.name=document.querySelector('#join-name').value;
     if(action==='submit'){body.word=document.querySelector('#word').value;if(!body.word.trim()){notice('先写下你想到的词');return}}
     const s=await api(endpoint+'/'+action,body);update(s);
+    if(action==='leave'){location.assign('/');return}
+    if(action==='join')storeName(body.name);
     openInput=state?.phase==='write' && (action==='join' || action==='next' || action==='again');
   }catch(e){
     if(e.status===404)expired(e.message);
@@ -331,6 +392,7 @@ async function act(action){
     if(openInput && !endDialog.open)app.querySelector('#word')?.focus({preventScroll:true});
   }
 }
+toolsContent.addEventListener('click',e=>{const b=e.target.closest('[data-action]');if(b)act(b.dataset.action)});
 app.addEventListener('click',e=>{const b=e.target.closest('[data-action]');if(b)act(b.dataset.action)});
 document.addEventListener('click',async e=>{
   const link=e.target.closest('a[href="/"]');
@@ -348,6 +410,22 @@ document.addEventListener('click',async e=>{
   } finally {setBusy(false)}
 });
 app.addEventListener('submit',e=>{if(e.target.id==='compose'){e.preventDefault();act('submit')}});
+toolsContent.addEventListener('submit',async e=>{
+  e.preventDefault();
+  const form=e.target, button=form.querySelector('button');
+  button.disabled=true;
+  try{
+    if(form.id==='code-form'){
+      const {id}=await api('/api/rooms/lookup',{code:form.querySelector('input').value});
+      location.assign('/r/'+id);
+    }else{
+      const name=form.querySelector('input').value;
+      const s=await api(endpoint+'/name',{game:state.game,name});
+      storeName(name);update(s);toolsDialog.close();
+    }
+  }catch(err){form.querySelector('.status').textContent=err.status?err.message:'连接失败，请重试'}
+  finally{button.disabled=false}
+});
 window.addEventListener('pageshow',e=>{if(e.persisted)location.reload()});
 window.render_game_to_text=()=>JSON.stringify(state || {phase:roomId?'loading':'home'});
 window.advanceTime=()=>Promise.resolve();

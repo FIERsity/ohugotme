@@ -60,3 +60,27 @@
 .history-labels { padding:5px 0 9px; border-top:0; }
 .history-labels .label { font-size:12px; }
 #other-ready:empty { margin:0; }
+
+.green{--tint:#dfeedd;--dot:#7b9e79}.pink{--tint:#f3dfe4;--dot:#bb8191}
+.seats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:12px 0 24px}
+.seat{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;min-height:110px;padding:12px;border-radius:19px;background:var(--tint);text-align:center}
+.seat strong{font:600 20px var(--words);overflow-wrap:anywhere;max-width:100%}
+.seat small,.seat-tag,.lobby-count{color:#685f51;font-size:13px}
+.seat.vacant{background:var(--page);border:1px dashed var(--dot);color:var(--muted);font-size:14px}
+.seat.vacant span{color:var(--dot);font:28px/1 system-ui,sans-serif}
+.invite-line{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin:8px 0 12px}
+.invite-line b{font:600 20px ui-monospace,monospace;letter-spacing:.08em}
+.invite-line span,.field{font-size:14px;color:var(--muted)}
+.field{display:grid;gap:7px;margin-bottom:15px}
+.field input{min-width:0;width:100%;border-radius:14px;padding:10px 14px;background:#fffcf4;border:1px solid var(--line);font:16px var(--words)}
+#room-tools,#share-dialog{width:min(420px,calc(100% - 26px));max-height:90dvh;overflow:auto;padding:20px;border:1px solid var(--line);border-radius:22px;color:var(--ink);background:var(--page)}
+#room-tools::backdrop,#share-dialog::backdrop{background:#332d2466}
+#room-tools h2,.share-head h2{margin:0 0 15px;font-size:22px;font-weight:500}
+#tools-close{margin-top:10px}.share-head{display:flex;align-items:center;justify-content:space-between}.share-head h2{margin:0}
+.poster-preview{max-height:55dvh;overflow:auto;margin:12px 0;background:#f4f0e5;border-radius:10px}.poster-preview img{width:100%;height:auto;display:block}
+#poster-pages{display:flex;align-items:center;justify-content:center;gap:4px}
+#poster-actions{justify-content:center;margin-bottom:0}
+.result-word,.label,.record-entry{overflow-wrap:anywhere;min-width:0}.result-word{font:21px/1.6 var(--words);white-space:pre-wrap}
+.hidden-word{margin:auto;color:var(--muted);font-size:16px}.record-round.row{display:block;padding:12px 0}
+.record-words{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:7px}
+.record-entry .label{font-size:12px;margin-bottom:3px}.record-entry .usertext{display:block}

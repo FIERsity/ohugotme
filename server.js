@@ -1,19 +1,30 @@
 import http from 'node:http';
-import { randomBytes, createHash } from 'node:crypto';
+import { randomBytes, randomInt, createHash } from 'node:crypto';
 import { readFileSync, mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
-import { createRoom, change, view, GameError } from './game.js';
+import { createRoom, restoreRoom, change, view, GameError } from './game.js';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const dbPath = process.env.DB_PATH || resolve(root, 'data/rooms.sqlite');
 if (dbPath !== ':memory:') mkdirSync(dirname(dbPath), { recursive: true });
 const db = new DatabaseSync(dbPath);
 db.exec('PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS rooms(id TEXT PRIMARY KEY, modified INTEGER NOT NULL, state TEXT NOT NULL); CREATE INDEX IF NOT EXISTS room_age ON rooms(modified)');
-const find = db.prepare('SELECT state FROM rooms WHERE id=? AND modified>?');
+if(!db.prepare('PRAGMA table_info(rooms)').all().some(c=>c.name==='code'))db.exec('ALTER TABLE rooms ADD COLUMN code TEXT');
+db.exec('CREATE UNIQUE INDEX IF NOT EXISTS room_code ON rooms(code)');
+const byCode=db.prepare('SELECT id,modified FROM rooms WHERE code=?');
+function availableCode(){
+  const alphabet='23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+  let code;
+  do {code=Array.from({length:8},()=>alphabet[randomInt(alphabet.length)]).join('')} while(byCode.get(code));
+  return code;
+}
+const assignCode=db.prepare('UPDATE rooms SET code=? WHERE id=?');
+for(const row of db.prepare('SELECT id FROM rooms WHERE code IS NULL').all())assignCode.run(availableCode(),row.id);
+const find = db.prepare('SELECT state, code FROM rooms WHERE id=? AND modified>?');
 const save = db.prepare('UPDATE rooms SET state=?, modified=? WHERE id=?');
-const insert = db.prepare('INSERT INTO rooms VALUES(?,?,?)');
+const insert = db.prepare('INSERT INTO rooms(id,modified,state,code) VALUES(?,?,?,?)');
 const purge = db.prepare('DELETE FROM rooms WHERE modified<=?');
 const day = 86_400_000;
 const listeners = new Map();
@@ -21,7 +32,7 @@ const usePolling = process.env.ROOM_SYNC === 'poll';
 const lastSeen = new Map();
 const presenceWindow = 15_000;
 const types = { html:'text/html', js:'text/javascript', css:'text/css', woff2:'font/woff2', png:'image/png' };
-const assets = new Map(['/index.html','/app.js','/style.css','/assets/soft-ui.woff2','/assets/icon.png'].map(path => [path, readFileSync(resolve(root, 'public' + path))]));
+const assets = new Map(['/index.html','/app.js','/share.js','/style.css','/assets/soft-ui.woff2','/assets/icon.png'].map(path => [path, readFileSync(resolve(root, 'public' + path))]));
 function identity(req, res) {
   let token = /(?:^|;\s*)rp_session=([A-Za-z0-9_-]{43})(?:;|$)/.exec(req.headers.cookie || '')?.[1];
   if (!token) {
@@ -34,7 +45,7 @@ function identity(req, res) {
 function getRoom(id) {
   const row = find.get(id, Date.now() - day);
   if (!row) throw new GameError(404, '房间已过期或链接有误');
-  return JSON.parse(row.state);
+  return restoreRoom({...JSON.parse(row.state),code:row.code});
 }
 function json(res, status, value) {
   res.writeHead(status, { 'Content-Type':'application/json; charset=utf-8', 'Cache-Control':'no-store' });
@@ -60,20 +71,22 @@ function clientState(room, player) {
   const state=view(room,player);
   if(state.phase==='lobby' && inviteOrigin)state.inviteOrigin=inviteOrigin;
   if(usePolling && state.seat!==undefined){
-    const times=lastSeen.get(room.game) || [0,0];
-    times[state.seat]=Date.now();
+    const times=lastSeen.get(room.game) || new Map();
+    const now=Date.now();
+    times.set(player,now);
     lastSeen.set(room.game,times);
     state.sync='poll';
-    state.partnerOnline=times[state.seat]-times[1-state.seat]<presenceWindow;
+    state.partnerOnline=room.players.every(id=>now-(times.get(id)||0)<presenceWindow);
   }
   return state;
 }
 function sendState(stream, room) {
   stream.res.write('data: ' + JSON.stringify(clientState(room,stream.player)) + '\n\n');
 }
-function sendPresence(group) {
+function sendPresence(group,room) {
   const connected = new Set([...group].map(stream => stream.player));
-  for (const {res} of group) res.write('event: presence\ndata: ' + (connected.size > 1) + '\n\n');
+  const allOnline=room.players.every(p=>connected.has(p));
+  for (const {res} of group) res.write('event: presence\ndata: ' + allOnline + '\n\n');
 }
 function subscribe(id, player, room, res) {
   if (!room.players.includes(player)) throw new GameError(403,'请先加入房间');
@@ -84,16 +97,20 @@ function subscribe(id, player, room, res) {
   group.add(stream);
   res.on('close', () => {
     group.delete(stream);
-    if (group.size) sendPresence(group);
+    if (group.size) {
+      const stored=find.get(id,Date.now()-day);
+      if(stored)sendPresence(group,JSON.parse(stored.state));
+    }
     else listeners.delete(id);
   });
   sendState(stream,room);
-  sendPresence(group);
+  sendPresence(group,room);
 }
 setInterval(() => {
   purge.run(Date.now() - day);
   for(const [game,times] of lastSeen){
-    if(Math.max(...times)<Date.now()-presenceWindow)lastSeen.delete(game);
+    for(const [id,seen] of times)if(seen<Date.now()-presenceWindow)times.delete(id);
+    if(!times.size)lastSeen.delete(game);
   }
   for (const [id, group] of listeners) {
     const alive = find.get(id, Date.now() - day);
@@ -113,11 +130,17 @@ const server = http.createServer(async (req,res) => {
       const body = req.method === 'POST' ? await readBody(req) : null;
       if (path === '/api/rooms' && body) {
         const id = randomBytes(12).toString('base64url');
-        const room = createRoom(player);
-        insert.run(id, Date.now(), JSON.stringify(room));
+        const room = createRoom(player,body.name);
+        insert.run(id, Date.now(), JSON.stringify(room),availableCode());
         return json(res,201,{id});
       }
-      const route = /^\/api\/rooms\/([a-zA-Z0-9_-]{16})(?:\/(events|join|submit|next|agree|unvote|again|unready|stop|cancel))?$/.exec(path);
+      if(path==='/api/rooms/lookup' && body){
+        const code=String(body.code??'').replace(/[\s-]/g,'').toUpperCase();
+        const found=code.length===8 && byCode.get(code);
+        if(!found || found.modified<=Date.now()-day)throw new GameError(404,'找不到房间，请检查房间码');
+        return json(res,200,{id:found.id});
+      }
+      const route = /^\/api\/rooms\/([a-zA-Z0-9_-]{16})(?:\/(events|join|start|name|leave|submit|next|agree|unvote|again|unready|stop|cancel))?$/.exec(path);
       if (!route) throw new GameError(404,'房间链接无效');
       const [,id,action] = route;
       const room = getRoom(id);
@@ -136,7 +159,7 @@ const server = http.createServer(async (req,res) => {
     const page = path === '/' || path === '/games/mind-meld' || /^\/r\/[A-Za-z0-9_-]{16}\/?$/.test(path);
     const file = page ? '/index.html' : path;
     if (!assets.has(file) || !['GET','HEAD'].includes(req.method)) throw new GameError(404,'页面不存在');
-    res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'");
+    res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' blob:; script-src 'self'; style-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'");
     res.writeHead(200,{'Content-Type':types[file.split('.').pop()] + (file.endsWith('.woff2') || file.endsWith('.png') ? '' : '; charset=utf-8'), 'Cache-Control':'no-cache'});
     res.end(req.method === 'HEAD' ? undefined : assets.get(file));
   } catch (err) {

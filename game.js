@@ -1,99 +1,115 @@
-import { randomUUID } from 'node:crypto';
+import {randomUUID} from 'node:crypto';
 
 export class GameError extends Error {
   constructor(status, message) { super(message); this.status = status; }
 }
 const conflict = message => { throw new GameError(409, message); };
-const newRound = () => ({ words: [null, null], votes: [false, false] });
+const filled = (count,value) => Array(count).fill(value);
+const newRound = count => ({words:filled(count,null), votes:filled(count,false)});
 const revealed = round => round.words.every(word => word !== null);
-function newGame() {
-  return { game: randomUUID(), positions: [0, 0], rounds: [newRound()], ended: false, stoppedBy: null, again: [false, false] };
+function newGame(count) {
+  return {game:randomUUID(), positions:filled(count,0), rounds:[newRound(count)], ended:false, stoppedBy:null, again:filled(count,false)};
 }
-export function createRoom(owner) {
-  return { players: [owner], version: 1, ...newGame() };
+function nickname(value='') {
+  if(typeof value!=='string' || value.trim().length>32 || /[\u0000-\u001f\u007f]/u.test(value))
+    throw new GameError(400,'昵称请使用 32 个字符以内的单行文字');
+  return value.trim();
+}
+export function createRoom(owner,name) {
+  return {players:[owner], names:[nickname(name)], colors:[0], started:false, version:1, ...newGame(1)};
+}
+export function restoreRoom(room) {
+  // Original two-person rooms began automatically when the second player joined.
+  room.started ??= room.players.length>1;
+  room.names ??= filled(room.players.length,'');
+  room.colors ??= room.players.map((_,i)=>i);
+  return room;
 }
 export function change(room, player, action, body) {
-  const seat = room.players.indexOf(player);
-  if (room.closed) conflict('这个房间已取消');
-  if (action === 'join') {
-    if (seat >= 0) return;
-    if (room.players.length === 2) conflict('房间已经有两个人了');
+  const seat=room.players.indexOf(player), count=room.players.length;
+  if(room.closed)conflict('这个房间已取消');
+  if(action==='join'){
+    if(seat>=0)return;
+    if(count>=4)conflict('四个座位都坐满了');
+    if(room.started)conflict('这局已经开始了');
+    const name=nickname(body.name);
+    room.colors.push([0,1,2,3].find(color=>!room.colors.includes(color)));
+    room.names.push(name);
     room.players.push(player);
     return;
   }
-  if (seat < 0) throw new GameError(403, '请先加入房间');
-  if (action === 'cancel') {
-    if (room.players.length !== 1 || body.game !== room.game) conflict('房间有新进展，已更新画面');
-    room.closed = true;
+  if(seat<0)throw new GameError(403,'请先加入房间');
+  if(body.game!==room.game)conflict('房间有新进展，已更新画面');
+  if(!room.started){
+    switch(action){
+      case 'name': room.names[seat]=nickname(body.name);return;
+      case 'leave':
+        if(seat===0)conflict('房主可以取消房间');
+        for(const list of [room.players,room.names,room.colors])list.splice(seat,1);
+        return;
+      case 'cancel':
+      case 'start':
+        if(seat!==0)throw new GameError(403,'只有房主可以操作');
+        if(action==='cancel'){room.closed=true;return}
+        if(count<2)conflict('至少需要两个人才能开始');
+        Object.assign(room,newGame(count),{started:true});
+        return;
+      default: conflict('等房主开始游戏');
+    }
+  }
+  const index=room.positions[seat];
+  if(body.round!==index+1)conflict('房间有新进展，已更新画面');
+  if((action==='again'||action==='unready') && room.ended){
+    room.again[seat]=action==='again';
+    if(room.again.every(Boolean))Object.assign(room,newGame(count));
     return;
   }
-  if (room.players.length < 2) conflict('等朋友加入后再开始');
-  const index = room.positions[seat];
-  if (body.game !== room.game || body.round !== index + 1) conflict('房间有新进展，已更新画面');
-  if ((action === 'again' || action === 'unready') && room.ended) {
-    room.again[seat] = action === 'again';
-    if (room.again.every(Boolean)) Object.assign(room, newGame());
-    return;
-  }
-  if (room.ended) conflict('这一局已经结束了');
-  const round = room.rounds[index];
-  switch (action) {
-    case 'stop': {
-      room.ended = true;
-      room.stoppedBy = seat;
-      for (const pending of room.rounds) {
-        if (!revealed(pending)) pending.words = [null, null];
-      }
-      break;
-    }
-    case 'submit': {
-      if (typeof body.word !== 'string' || !body.word.trim()) throw new GameError(400, '先写下你想到的词');
-      if (round.words[seat] !== null && round.words[seat] !== body.word) conflict('这张纸条已经写好了');
-      round.words[seat] = body.word;
-      if (revealed(round) && round.words[0].trim() === round.words[1].trim()) room.ended = true;
-      break;
-    }
+  if(room.ended)conflict('这一局已经结束了');
+  const round=room.rounds[index];
+  switch(action){
+    case 'stop':
+      room.ended=true;room.stoppedBy=seat;
+      for(const pending of room.rounds)if(!revealed(pending))pending.words.fill(null);
+      return;
+    case 'submit':
+      if(typeof body.word!=='string'||!body.word.trim())throw new GameError(400,'先写下你想到的词');
+      if(round.words[seat]!==null && round.words[seat]!==body.word)conflict('这张纸条已经写好了');
+      round.words[seat]=body.word;
+      if(revealed(round) && round.words.every(word=>word.trim()===round.words[0].trim()))room.ended=true;
+      return;
     case 'agree':
-    case 'unvote': {
-      if (!revealed(round) || room.positions[1 - seat] !== index) conflict('对方已经进入下一轮');
-      round.votes[seat] = action === 'agree';
-      if (round.votes.every(Boolean)) room.ended = true;
-      break;
-    }
-    case 'next': {
-      if (!revealed(round)) conflict('等双方揭晓后再继续');
-      round.votes = [false, false];
-      room.positions[seat] += 1;
-      room.rounds[index + 1] ??= newRound();
-      break;
-    }
-    default: throw new GameError(400, '无法识别这个操作');
+    case 'unvote':
+      if(!revealed(round)||room.positions.some(p=>p!==index))conflict('已经有人进入下一轮');
+      round.votes[seat]=action==='agree';
+      if(round.votes.every(Boolean))room.ended=true;
+      return;
+    case 'next':
+      if(!revealed(round))conflict('等所有人揭晓后再继续');
+      round.votes.fill(false);room.positions[seat]++;
+      room.rounds[index+1]??=newRound(count);
+      return;
+    default: throw new GameError(400,'无法识别这个操作');
   }
 }
-export function view(room, player) {
-  if (room.closed) return { phase: 'closed', version: room.version };
-  const seat = room.players.indexOf(player);
-  if (seat < 0) return { phase: room.players.length === 2 ? 'full' : 'invite' };
-  if (room.players.length === 1) return { phase: 'lobby', seat, game: room.game, version: room.version };
-  const index = room.positions[seat];
-  const record = (r, i) => ({round:i+1, own:r.words[seat], other:r.words[1-seat]});
-  if (Number.isInteger(room.stoppedBy)) {
-    return {
-      phase:'stopped', seat, game:room.game, version:room.version, round:index+1,
-      byYou:room.stoppedBy === seat, again:room.again[seat], otherAgain:room.again[1-seat],
-      history:room.rounds.filter(revealed).map(record).reverse()
-    };
+export function view(room,player){
+  const seat=room.players.indexOf(player);
+  if(room.closed)return {phase:'closed',version:room.version};
+  if(seat<0){
+    const phase=room.players.length===4?'full':room.started?'locked':'invite';
+    return {phase,version:room.version};
   }
-  const round = room.rounds[index];
-  const open = revealed(round);
+  const members=room.names.map((name,i)=>({name:name||'玩家'+(room.colors[i]+1),color:room.colors[i]}));
+  const base={seat,members,game:room.game,version:room.version};
+  if(!room.started)return {...base,phase:'lobby',code:room.code};
+  const index=room.positions[seat], round=room.rounds[index];
+  const stopped=Number.isInteger(room.stoppedBy), open=revealed(round);
+  const phase=stopped?'stopped':room.ended?'done':open?'reveal':round.words[seat]!==null?'wait':'write';
+  const records=room.ended?room.rounds.filter(revealed):room.rounds.slice(0,index);
   return {
-    phase: room.ended ? 'done' : open ? 'reveal' : round.words[seat] !== null ? 'wait' : 'write',
-    version: room.version, seat, game: room.game, round: index + 1,
-    own: round.words[seat], other: open ? round.words[1 - seat] : null,
-    otherReady: round.words[1 - seat] !== null, otherAhead: room.positions[1 - seat] > index,
-    otherBehind: room.positions[1 - seat] < index,
-    voted: round.votes[seat], otherVoted: round.votes[1 - seat],
-    again: room.again[seat], otherAgain: room.again[1 - seat],
-    history: room.rounds.slice(0, index).map(record).reverse()
+    ...base,phase,round:index+1,stoppedBy:room.stoppedBy,
+    words:round.words.map((word,i)=>!stopped && (open||i===seat)?word:null),
+    ready:round.words.map(word=>word!==null),positions:room.positions.slice(),
+    votes:round.votes.slice(),again:room.again[seat],rematchVotes:room.again.slice(),
+    history:records.map((r,i)=>({round:i+1,words:r.words.slice()})).reverse()
   };
 }
