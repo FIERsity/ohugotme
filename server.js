@@ -1,0 +1,149 @@
+import http from 'node:http';
+import { randomBytes, createHash } from 'node:crypto';
+import { readFileSync, mkdirSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { fileURLToPath } from 'node:url';
+import { createRoom, change, view, GameError } from './game.js';
+
+const root = dirname(fileURLToPath(import.meta.url));
+const dbPath = process.env.DB_PATH || resolve(root, 'data/rooms.sqlite');
+if (dbPath !== ':memory:') mkdirSync(dirname(dbPath), { recursive: true });
+const db = new DatabaseSync(dbPath);
+db.exec('PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS rooms(id TEXT PRIMARY KEY, modified INTEGER NOT NULL, state TEXT NOT NULL); CREATE INDEX IF NOT EXISTS room_age ON rooms(modified)');
+const find = db.prepare('SELECT state FROM rooms WHERE id=? AND modified>?');
+const save = db.prepare('UPDATE rooms SET state=?, modified=? WHERE id=?');
+const insert = db.prepare('INSERT INTO rooms VALUES(?,?,?)');
+const purge = db.prepare('DELETE FROM rooms WHERE modified<=?');
+const day = 86_400_000;
+const listeners = new Map();
+const usePolling = process.env.ROOM_SYNC === 'poll';
+const lastSeen = new Map();
+const presenceWindow = 15_000;
+const types = { html:'text/html', js:'text/javascript', css:'text/css', woff2:'font/woff2', png:'image/png' };
+const assets = new Map(['/index.html','/app.js','/style.css','/assets/soft-ui.woff2','/assets/icon.png'].map(path => [path, readFileSync(resolve(root, 'public' + path))]));
+function identity(req, res) {
+  let token = /(?:^|;\s*)rp_session=([A-Za-z0-9_-]{43})(?:;|$)/.exec(req.headers.cookie || '')?.[1];
+  if (!token) {
+    token = randomBytes(32).toString('base64url');
+    const secure = req.socket.encrypted || req.headers['x-forwarded-proto'] === 'https';
+    res.setHeader('Set-Cookie', 'rp_session=' + token + '; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000' + (secure ? '; Secure' : ''));
+  }
+  return createHash('sha256').update(token).digest('hex');
+}
+function getRoom(id) {
+  const row = find.get(id, Date.now() - day);
+  if (!row) throw new GameError(404, '房间已过期或链接有误');
+  return JSON.parse(row.state);
+}
+function json(res, status, value) {
+  res.writeHead(status, { 'Content-Type':'application/json; charset=utf-8', 'Cache-Control':'no-store' });
+  res.end(JSON.stringify(value));
+}
+async function readBody(req) {
+  if (!(req.headers['content-type'] || '').startsWith('application/json')) throw new GameError(415,'请求格式有误');
+  let bytes = 0;
+  const chunks = [];
+  for await (const chunk of req) {
+    bytes += chunk.length;
+    if (bytes > 65536) throw new GameError(413, '这张纸条太长了，请缩短后重试');
+    chunks.push(chunk);
+  }
+  try {
+    const value = JSON.parse(Buffer.concat(chunks).toString());
+    if (value && typeof value === 'object' && !Array.isArray(value)) return value;
+  } catch {}
+  throw new GameError(400, '请求格式有误');
+}
+const inviteOrigin = process.env.INVITE_ORIGIN ? new URL(process.env.INVITE_ORIGIN).origin : null;
+function clientState(room, player) {
+  const state=view(room,player);
+  if(state.phase==='lobby' && inviteOrigin)state.inviteOrigin=inviteOrigin;
+  if(usePolling && state.seat!==undefined){
+    const times=lastSeen.get(room.game) || [0,0];
+    times[state.seat]=Date.now();
+    lastSeen.set(room.game,times);
+    state.sync='poll';
+    state.partnerOnline=times[state.seat]-times[1-state.seat]<presenceWindow;
+  }
+  return state;
+}
+function sendState(stream, room) {
+  stream.res.write('data: ' + JSON.stringify(clientState(room,stream.player)) + '\n\n');
+}
+function sendPresence(group) {
+  const connected = new Set([...group].map(stream => stream.player));
+  for (const {res} of group) res.write('event: presence\ndata: ' + (connected.size > 1) + '\n\n');
+}
+function subscribe(id, player, room, res) {
+  if (!room.players.includes(player)) throw new GameError(403,'请先加入房间');
+  res.writeHead(200, { 'Content-Type':'text/event-stream', 'Cache-Control':'no-cache, no-transform', 'X-Accel-Buffering':'no' });
+  const group = listeners.get(id) || new Set();
+  listeners.set(id,group);
+  const stream = {res, player};
+  group.add(stream);
+  res.on('close', () => {
+    group.delete(stream);
+    if (group.size) sendPresence(group);
+    else listeners.delete(id);
+  });
+  sendState(stream,room);
+  sendPresence(group);
+}
+setInterval(() => {
+  purge.run(Date.now() - day);
+  for(const [game,times] of lastSeen){
+    if(Math.max(...times)<Date.now()-presenceWindow)lastSeen.delete(game);
+  }
+  for (const [id, group] of listeners) {
+    const alive = find.get(id, Date.now() - day);
+    for (const {res} of group) {
+      if (alive) res.write(': ping\n\n');
+      else res.end('event: expired\ndata: {}\n\n');
+    }
+  }
+}, 25000).unref();
+const server = http.createServer(async (req,res) => {
+  try {
+    const path = new URL(req.url, 'http://localhost').pathname;
+    res.setHeader('X-Content-Type-Options','nosniff');
+    res.setHeader('Referrer-Policy','no-referrer');
+    if (path.startsWith('/api/')) {
+      const player = identity(req,res);
+      const body = req.method === 'POST' ? await readBody(req) : null;
+      if (path === '/api/rooms' && body) {
+        const id = randomBytes(12).toString('base64url');
+        const room = createRoom(player);
+        insert.run(id, Date.now(), JSON.stringify(room));
+        return json(res,201,{id});
+      }
+      const route = /^\/api\/rooms\/([a-zA-Z0-9_-]{16})(?:\/(events|join|submit|next|agree|unvote|again|unready|stop|cancel))?$/.exec(path);
+      if (!route) throw new GameError(404,'房间链接无效');
+      const [,id,action] = route;
+      const room = getRoom(id);
+      if (req.method === 'GET' && action === 'events') return subscribe(id,player,room,res);
+      if (req.method === 'GET' && !action) return json(res,200,clientState(room,player));
+      if (body && action && action !== 'events') {
+        // No asynchronous work between load, transition and commit in this single process.
+        change(room, player, action, body);
+        room.version += 1;
+        save.run(JSON.stringify(room),Date.now(),id);
+        for (const stream of listeners.get(id) || []) sendState(stream,room);
+        return json(res,200,clientState(room,player));
+      }
+      throw new GameError(405,'请求方式有误');
+    }
+    const page = path === '/' || path === '/games/mind-meld' || /^\/r\/[A-Za-z0-9_-]{16}\/?$/.test(path);
+    const file = page ? '/index.html' : path;
+    if (!assets.has(file) || !['GET','HEAD'].includes(req.method)) throw new GameError(404,'页面不存在');
+    res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'");
+    res.writeHead(200,{'Content-Type':types[file.split('.').pop()] + (file.endsWith('.woff2') || file.endsWith('.png') ? '' : '; charset=utf-8'), 'Cache-Control':'no-cache'});
+    res.end(req.method === 'HEAD' ? undefined : assets.get(file));
+  } catch (err) {
+    if (!(err instanceof GameError)) console.error(err);
+    if (!res.headersSent) json(res,err.status || 500,{error:err.status ? err.message : '暂时无法连接房间，请重试'});
+    else res.end();
+  }
+});
+const host = process.env.HOST || '127.0.0.1';
+server.listen(Number(process.env.PORT || 4173),host,()=>console.log('Game listening on http://' + host + ':' + server.address().port));

@@ -1,0 +1,18 @@
+services:
+  game:
+    build: .
+    restart: unless-stopped
+    init: true
+    ports:
+      - "127.0.0.1:4196:4173"
+    environment:
+      ROOM_SYNC: ${ROOM_SYNC:-sse}
+    volumes:
+      - rooms:/app/data
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4173/').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+volumes:
+  rooms:
