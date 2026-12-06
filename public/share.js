@@ -10,7 +10,7 @@ export function resultText(s){
 }
 
 const palette=['#a87b2a','#557f94','#537d61','#ab667d'];
-const width=720, margin=46, maxHeight=4000;
+const width=720, margin=46, maxHeight=8192;
 const font='system-ui, "PingFang SC", "Microsoft YaHei", sans-serif';
 const segmenter=typeof Intl.Segmenter==='function'?new Intl.Segmenter(undefined,{granularity:'grapheme'}):null;
 
@@ -62,17 +62,19 @@ function layout(s){
   line(summary.detail,26);
   return pages;
 }
-function makeImage(pages,index){
+async function makeImage(pages,index){
   const lines=pages[index], last=lines.at(-1);
   const canvas=document.createElement('canvas');
   canvas.width=width; canvas.height=Math.max(350,last.y+Math.ceil(last.size*1.5)+73);
-  const g=canvas.getContext('2d');
+  const g=canvas.getContext('2d',{alpha:false});
   g.fillStyle='#fcf8ec';g.fillRect(0,0,width,canvas.height);
   g.fillStyle='#874f39';g.textBaseline='top';g.font='600 36px '+font;
   g.fillText('想到一块了！',margin,38);
   function paper(x,y,tilt,fill){
     g.save();g.translate(x,y);g.rotate(tilt);g.fillStyle=fill;
-    g.beginPath();g.roundRect(-19,-19,38,38,8);g.fill();g.restore();
+    if(typeof g.roundRect==='function'){g.beginPath();g.roundRect(-19,-19,38,38,8);g.fill()}
+    else g.fillRect(-19,-19,38,38);
+    g.restore();
   }
   paper(width-margin-37,51,-.13,'#edd390');
   paper(width-margin-18,64,.12,'#aac8d1');
@@ -86,31 +88,54 @@ function makeImage(pages,index){
     g.font='18px '+font;g.fillStyle='#776c5f';g.textAlign='right';
     g.fillText((index+1)+' / '+pages.length,width-margin,canvas.height-41);
   }
-  return new Promise((resolve,reject)=>canvas.toBlob(blob=>blob?resolve(blob):reject(new Error('生成失败')),'image/png'));
+  try {
+    const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',0.94));
+    if(blob?.type!=='image/jpeg' || !blob.size)throw new Error('无法生成 JPEG');
+    return blob;
+  } finally {
+    canvas.width=canvas.height=0;
+  }
+}
+
+function asDataURL(blob){
+  return new Promise((resolve,reject)=>{
+    const reader=new FileReader();
+    reader.onload=()=>resolve(reader.result);
+    reader.onerror=()=>reject(reader.error);
+    reader.readAsDataURL(blob);
+  });
 }
 export async function openShare(s,notice){
   const dialog=document.querySelector('#share-dialog'), img=document.querySelector('#poster-image');
   if(dialog.open)return;
   const actions=document.querySelector('#poster-actions'), nav=document.querySelector('#poster-pages');
   const pages=layout(s);
-  let url, generation=0, page=0;
+  let generation=0, page=0;
   function button(text,handler,style='secondary'){
     const b=document.createElement('button');b.className=style;b.textContent=text;b.onclick=handler;return b;
   }
-  function dispose(){if(url){URL.revokeObjectURL(url);url=null}img.removeAttribute('src')}
   async function render(){
     const pass=++generation;
-    dispose();actions.textContent='正在生成…';nav.replaceChildren();
+    const current=()=>dialog.open && pass===generation;
+    img.removeAttribute('src');
+    actions.textContent='正在生成…';nav.replaceChildren();
     try{
       const blob=await makeImage(pages,page);
-      if(!dialog.open||pass!==generation)return;
-      url=URL.createObjectURL(blob);img.src=url;
-      const filename='想到一块了-'+s.history.length+'轮'+(pages.length>1?'-'+(page+1):'')+'.png';
-      const file=new File([blob],filename,{type:'image/png'});
-      const download=button('保存图片',()=>{const link=document.createElement('a');link.href=url;link.download=filename;link.click()},'primary');
+      const dataURL=await asDataURL(blob);
+      if(!current())return;
+      img.src=dataURL;
+      await img.decode();
+      if(!current())return;
+      const filename='想到一块了-'+s.history.length+'轮'+(pages.length>1?'-'+(page+1):'')+'.jpg';
+      const download=document.createElement('a');
+      download.className='primary';download.textContent='保存图片';
+      download.href=dataURL;download.download=filename;
       actions.replaceChildren(download);
-      if(navigator.canShare?.({files:[file]})){
-        actions.append(button('系统分享',async()=>{
+      if(typeof File==='function' && typeof navigator.canShare==='function'){
+        const file=new File([blob],filename,{type:blob.type});
+        let supported=false;
+        try{supported=navigator.canShare({files:[file]})}catch{}
+        if(supported)actions.append(button('系统分享',async()=>{
           try{await navigator.share({files:[file],title:'想到一块了！'})}
           catch(err){if(err.name!=='AbortError')notice('可以先保存图片，再发给朋友')}
         }));
@@ -122,7 +147,7 @@ export async function openShare(s,notice){
       }
     }catch{if(dialog.open && pass===generation)actions.textContent='图片生成失败，请关闭后再试'}
   }
-  dialog.addEventListener('close',()=>{generation++;dispose();actions.replaceChildren();nav.replaceChildren()},{once:true});
+  dialog.addEventListener('close',()=>{generation++;img.removeAttribute('src');actions.replaceChildren();nav.replaceChildren()},{once:true});
   document.querySelector('#share-close').onclick=()=>dialog.close();
   dialog.showModal();await render();
 }

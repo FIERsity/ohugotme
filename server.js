@@ -159,7 +159,7 @@ const server = http.createServer(async (req,res) => {
     const page = path === '/' || path === '/games/mind-meld' || /^\/r\/[A-Za-z0-9_-]{16}\/?$/.test(path);
     const file = page ? '/index.html' : path;
     if (!assets.has(file) || !['GET','HEAD'].includes(req.method)) throw new GameError(404,'页面不存在');
-    res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' blob:; script-src 'self'; style-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'");
+    res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' data:; script-src 'self'; style-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'");
     res.writeHead(200,{'Content-Type':types[file.split('.').pop()] + (file.endsWith('.woff2') || file.endsWith('.png') ? '' : '; charset=utf-8'), 'Cache-Control':'no-cache'});
     res.end(req.method === 'HEAD' ? undefined : assets.get(file));
   } catch (err) {

@@ -84,3 +84,7 @@
 .hidden-word{margin:auto;color:var(--muted);font-size:16px}.record-round.row{display:block;padding:12px 0}
 .record-words{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:7px}
 .record-entry .label{font-size:12px;margin-bottom:3px}.record-entry .usertext{display:block}
+
+#poster-image:not([src]){display:none}
+#poster-actions a.primary{display:inline-flex;align-items:center;text-decoration:none}
+.poster-hint{display:none}@media(pointer:coarse){.poster-hint{display:block;color:var(--muted);font-size:14px;text-align:center}}
