@@ -1,0 +1,28 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "ohugotme",
+  "main": "cloudflare/worker.js",
+  "compatibility_date": "2026-08-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [{"pattern":"ohugotme.red-pandas.com", "custom_domain":true}],
+  "assets": {
+    "directory": "./output/site",
+    "binding": "ASSETS",
+    "run_worker_first": ["/api/*", "/r/*", "/games/mind-meld"]
+  },
+  "durable_objects": {
+    "bindings": [
+      {"name": "ROOMS", "class_name": "Room"},
+      {"name": "CODES", "class_name": "Codes"}
+    ]
+  },
+  "migrations": [{"tag": "v1", "new_sqlite_classes": ["Room", "Codes"]}],
+  "ratelimits": [
+    {"name":"CREATE", "namespace_id":"596301", "simple":{"limit":12, "period":60}},
+    {"name":"LOOKUP", "namespace_id":"596302", "simple":{"limit":45, "period":60}},
+    {"name":"CREATE_IP", "namespace_id":"596303", "simple":{"limit":180, "period":60}},
+    {"name":"LOOKUP_IP", "namespace_id":"596304", "simple":{"limit":600, "period":60}}
+  ]
+}

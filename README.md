@@ -33,7 +33,24 @@ npx playwright install chromium webkit
 npm run test:browser
 ```
 
-## 部署
+## Cloudflare 部署
+
+正式站使用 Workers 自定义域名。网页和素材由 Static Assets 提供，房间码由独立的 Durable Object 分配。每个房间由一个 SQLite Durable Object 保存，玩家通过支持休眠的 WebSocket 接收各自可见的内容。网络异常时自动切换到增量轮询，并重试实时连接。
+
+房间在最后一次游戏操作 24 小时后过期。刷新、心跳和表情不会延长房间寿命。浏览器通过 HttpOnly Cookie 恢复座位。房间使用 Alarm 清理过期记录和重开投票，不依赖常驻进程。云端恢复使用 Durable Objects 的时间点恢复功能，和自托管的每日快照相互独立。
+
+本地模拟和测试使用隔离的 Cloudflare 环境，无需线上凭据。
+
+```sh
+npm ci
+npx playwright install chromium webkit
+npm run test:worker
+npm run dev:worker
+```
+
+部署自己的副本时，先在 `wrangler.jsonc` 中替换 Worker 名称和自定义域名，同步更新 `cloudflare/build.js` 中允许连接的 WebSocket 域名。确认目标子域名没有冲突的 DNS 记录，再用 `npx wrangler login` 登录并执行 `npm run deploy:worker`。部署只上传构建后的网页资源和 Worker 脚本，本地 SQLite 数据不会随部署上传。
+
+## Node.js 自托管
 
 使用 Docker 时，运行 `docker compose up -d --build`。宿主机默认监听 `127.0.0.1:4196`，房间数据保存在 Docker 命名卷中。需要公网访问时，可将自己的 HTTPS 入口反向代理到该端口。
 

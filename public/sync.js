@@ -1,11 +1,12 @@
 import {api, withCursor} from './api.js';
 
 export function roomSync(endpoint, {read, update, expired, status, reaction}) {
-  let source, watchdog, pollTimer, retryTimer, polling = false, inFlight = false;
-  let retryDelay = 15000;
+  let source, watchdog, heartbeat, pollTimer, retryTimer, polling = false, inFlight = false;
+  let retryDelay;
 
   function closeStream() {
     clearTimeout(watchdog);
+    clearInterval(heartbeat);
     source?.close();
     source = null;
   }
@@ -19,12 +20,14 @@ export function roomSync(endpoint, {read, update, expired, status, reaction}) {
   }
 
   function canStream(s) {
-    return s.seat !== undefined && s.sync !== 'poll' && typeof EventSource === 'function';
+    return s?.seat !== undefined && s.sync !== 'poll' &&
+      (s.sync === 'ws' ? typeof WebSocket === 'function' : typeof EventSource === 'function');
   }
 
   function fallback() {
     closeStream();
     clearTimeout(retryTimer);
+    retryDelay ??= read()?.sync === 'ws' ? 2000 : 15000;
     retryTimer = setTimeout(() => {
       if (canStream(read()) && !document.hidden) subscribe();
       else retryTimer = null;
@@ -38,23 +41,47 @@ export function roomSync(endpoint, {read, update, expired, status, reaction}) {
     if (source) return;
     clearTimeout(retryTimer);
     retryTimer = null;
-    const stream = new EventSource(withCursor(endpoint + '/events', read()));
+    const socket = read().sync === 'ws';
+    const url = new URL(withCursor(endpoint + '/events', read()), location.href);
+    if (socket) url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    let stream;
+    try {
+      stream = socket ? new WebSocket(url) : new EventSource(url);
+    } catch {
+      return fallback();
+    }
     source = stream;
     // Some proxies open the connection but buffer all events. Wait for actual data.
     watchdog = setTimeout(fallback, 5000);
     function alive() {
       clearTimeout(watchdog);
-      watchdog = setTimeout(fallback, 25000);
+      watchdog = setTimeout(fallback, socket ? 55000 : 25000);
     }
     stream.onmessage = event => {
       if (source !== stream) return;
       alive();
-      retryDelay = 15000;
+      if (socket && event.data === 'pong') return;
+      retryDelay = undefined;
       polling = false;
       clearTimeout(pollTimer);
       status(false);
       update(JSON.parse(event.data));
     };
+    stream.onerror = () => {
+      if (source === stream) fallback();
+    };
+    if (socket) {
+      // The Cloudflare runtime answers these without waking a sleeping room.
+      heartbeat = setInterval(() => {
+        if (stream.readyState === WebSocket.OPEN) stream.send('ping');
+      }, 25000);
+      stream.onclose = event => {
+        if (source !== stream) return;
+        if (event.code === 4004) expired('房间已过期');
+        else fallback();
+      };
+      return;
+    }
     stream.addEventListener('ping', () => {
       if (source === stream) alive();
     });
@@ -67,9 +94,6 @@ export function roomSync(endpoint, {read, update, expired, status, reaction}) {
     stream.addEventListener('expired', () => {
       if (source === stream) expired('房间已过期');
     });
-    stream.onerror = () => {
-      if (source === stream) fallback();
-    };
   }
 
   async function poll() {
@@ -119,6 +143,7 @@ export function roomSync(endpoint, {read, update, expired, status, reaction}) {
     connect();
   }
   window.addEventListener('online', resume);
+  window.addEventListener('pageshow', resume);
   window.addEventListener('offline', () => {
     if (read()?.seat === undefined) return;
     status(true);

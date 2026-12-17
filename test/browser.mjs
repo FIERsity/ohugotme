@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {chromium, webkit} from 'playwright';
 import {startServer} from './server-helper.js';
 
+const worker = process.env.TEST_WORKER_ORIGIN;
 const action = (p, name) => p.locator('[data-action="' + name + '"]').first().click();
 const phase = (p, name) => p.locator('.room.' + name).waitFor();
 const read = p => p.evaluate(() => JSON.parse(window.render_game_to_text()));
@@ -12,11 +13,12 @@ async function submit(p, word) {
 }
 
 async function table(t, engine, count, mode) {
-  const origin = await startServer(t, mode);
+  const origin = worker || await startServer(t, mode);
   const browser = await engine.launch();
   t.after(() => browser.close());
   const errors = [];
   const players = [];
+  const connected = new Set();
   for (let i = 0; i < count; i++) {
     const page = await browser.newPage({
       viewport:{width:i === 1 ? 320 : 390, height:780}, reducedMotion:'no-preference',
@@ -24,12 +26,18 @@ async function table(t, engine, count, mode) {
     });
     page.setDefaultTimeout(15000);
     page.on('pageerror', error => errors.push(error.message));
+    if (worker) page.on('websocket', ws => {
+      ws.on('framereceived', ({payload}) => {
+        if (typeof payload === 'string' && payload.includes('"sync":"ws"')) connected.add(i);
+      });
+    });
     players.push(page);
   }
   t.after(() => assert.deepEqual(errors, []));
   const [a, b] = players;
   if (mode === 'fallback') {
-    await b.route('**/events?*', route => route.abort());
+    if (worker) await b.addInitScript(() => { window.WebSocket = undefined; });
+    else await b.route('**/events?*', route => route.abort());
   }
   await a.goto(origin);
   await action(a, 'create');
@@ -46,6 +54,11 @@ async function table(t, engine, count, mode) {
     await phase(guest, 'lobby');
   }
   await a.locator('.seat.paper').nth(count - 1).waitFor();
+  if (worker) {
+    const expected = mode === 'fallback' ? count - 1 : count;
+    for (let i=0; i<120 && connected.size < expected; i++) await a.waitForTimeout(100);
+    assert.equal(connected.size, expected, '每位支持 WebSocket 的玩家都应收到实时状态');
+  }
   return players;
 }
 
@@ -67,7 +80,7 @@ async function checkPoster(page, mobile) {
   await page.locator('#share-close').click();
 }
 
-for (const [engine, mode, count] of [[chromium,'sse',4], [webkit,'poll',2], [chromium,'fallback',2]]) {
+for (const [engine, mode, count] of [[chromium,worker?'ws':'sse',4], [webkit,worker?'ws':'poll',2], [chromium,'fallback',2]]) {
   test(engine.name() + ' ' + mode + ' 多人同步、草稿、表情、结算与分享', {timeout:90000}, async t => {
     const players = await table(t, engine, count, mode);
     const [a,b] = players;
@@ -154,14 +167,14 @@ test('慢网返回时保留新弹窗和输入，离线玩家不能触发重开',
 });
 
 test('超长对局逐页导出并释放预览图片', {timeout:60000}, async t => {
-  const origin = await startServer(t);
+  const origin = worker || await startServer(t);
   for (const engine of [chromium, webkit]) {
     const browser = await engine.launch();
     try {
       const p = await browser.newPage({hasTouch:engine === webkit});
       await p.goto(origin);
       await p.evaluate(async () => {
-        const {openShare} = await import('/share.js');
+        const {openShare} = await import(new URL('share.js', document.querySelector('script[type=module]').src));
         const members = ['小满','青禾','珍珠','蜜桃'].map((name,color) => ({name,color}));
         const history = Array.from({length:24}, (_,i) => ({
           round:24-i,
@@ -191,4 +204,32 @@ test('超长对局逐页导出并释放预览图片', {timeout:60000}, async t =
       await browser.close();
     }
   }
+});
+
+if (worker) test('WebSocket 首次握手失败后，自动从轮询恢复实时推送', {timeout:30000}, async t => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.addInitScript(() => {
+    window.WebSocket = class extends WebSocket {
+      constructor(...args) {
+        if (!window.firstAttempt) {
+          window.firstAttempt = true;
+          throw new Error('模拟暂时不可用的连接');
+        }
+        super(...args);
+      }
+    };
+  });
+  let polls = 0;
+  page.on('request', req => {
+    if (req.method() === 'GET' && req.url().includes('/api/rooms/') && req.url().includes('?version=')) polls++;
+  });
+  const restored = page.waitForEvent('websocket', {timeout:20000})
+    .then(ws => ws.waitForEvent('framereceived', {timeout:5000}));
+  await page.goto(worker);
+  await action(page,'create');
+  await phase(page,'lobby');
+  assert.equal(JSON.parse((await restored).payload).sync, 'ws');
+  assert(polls > 0);
 });

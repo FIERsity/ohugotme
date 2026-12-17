@@ -1,20 +1,9 @@
-import {randomBytes} from 'node:crypto';
-import {GameError, view} from './game.js';
+import {GameError} from './game.js';
+import {RoomSession, presenceWindow, maxStreamsPerPlayer} from './session.js';
+export {cursor} from './session.js';
 
-const presenceWindow = 15_000;
-const reactionLifetime = 6000;
-const maxStreamsPerPlayer = 6;
 const pollOnly = process.env.ROOM_SYNC === 'poll';
 const inviteOrigin = process.env.INVITE_ORIGIN ? new URL(process.env.INVITE_ORIGIN).origin : null;
-
-export function cursor(params) {
-  if (!params.has('version')) return null;
-  return {
-    version: Number(params.get('version')),
-    game: params.get('game'),
-    history: Number(params.get('history'))
-  };
-}
 
 function write(stream, packet) {
   // Disconnect a stalled reader instead of accumulating queued room snapshots.
@@ -22,32 +11,14 @@ function write(stream, packet) {
   else stream.res.write(packet);
 }
 
-export class LiveRoom {
+export class LiveRoom extends RoomSession {
   streams = new Set();
-  seen = new Map();
-  disconnected = new Set();
-  reactions = [];
   lastPresence = '';
   lastPing = 0;
 
   connected(player) {
     for (const stream of this.streams) if (stream.player === player) return true;
     return false;
-  }
-
-  touch(player) {
-    this.seen.set(player, Date.now());
-    this.disconnected.delete(player);
-  }
-
-  absent(room, grace = false) {
-    const now = Date.now();
-    return room.players.flatMap((player, i) => {
-      if (this.connected(player)) return [];
-      const elapsed = now - (this.seen.get(player) || 0);
-      if (elapsed >= presenceWindow || (!grace && this.disconnected.has(player))) return [i];
-      return [];
-    });
   }
 
   presence(room) {
@@ -60,26 +31,8 @@ export class LiveRoom {
     }
   }
 
-  prune(room) {
-    this.reactions = this.reactions.filter(event =>
-      event.game === room.game && Date.now() - event.time < reactionLifetime);
-    for (const player of this.seen.keys()) {
-      if (!room.players.includes(player)) {
-        this.seen.delete(player);
-        this.disconnected.delete(player);
-      }
-    }
-  }
-
   react(room, event) {
-    this.prune(room);
-    const now = Date.now();
-    if (this.reactions.some(item => item.sender === event.sender && now - item.time < 600)) {
-      throw new GameError(429, '慢一点，等表情发出去吧');
-    }
-    event.time = now;
-    event.id = randomBytes(9).toString('base64url');
-    this.reactions.push(event);
+    this.recordReaction(room, event);
     for (const stream of this.streams) {
       write(stream, 'event: reaction\ndata: ' + JSON.stringify(event) + '\n\n');
     }
@@ -87,25 +40,13 @@ export class LiveRoom {
   }
 
   state(room, player, known) {
-    if (room.closed || !room.players.includes(player)) return view(room, player);
-    const offline = this.absent(room);
-    const transient = {offline};
-    if (pollOnly) {
-      transient.sync = 'poll';
-      transient.partnerOnline = !offline.length;
+    const state = super.state(room, player, known);
+    if (state.offline && pollOnly) {
+      state.sync = 'poll';
+      state.partnerOnline = !state.offline.length;
     }
-    const events = this.reactions.filter(r => r.game === room.game && Date.now() - r.time < reactionLifetime);
-    if (events.length) transient.reactions = events;
-    const sameGame = known?.game === room.game;
-    if (sameGame && known.version === room.version) {
-      return {version: room.version, unchanged: true, ...transient};
-    }
-    const from = sameGame && Number.isSafeInteger(known.history) && known.history > 0 &&
-      known.history <= room.rounds.length ? known.history : 0;
-    const state = view(room, player, from);
-    if (from) state.historyFrom = from;
     if (state.phase === 'lobby' && inviteOrigin) state.inviteOrigin = inviteOrigin;
-    return Object.assign(state, transient);
+    return state;
   }
 
   send(stream, room) {
