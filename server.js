@@ -4,7 +4,8 @@ import { readFileSync, mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
-import { createRoom, restoreRoom, change, view, GameError } from './game.js';
+import { createRoom, restoreRoom, change, view, reaction, GameError } from './game.js';
+import { emoji } from './public/emoji.js';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const dbPath = process.env.DB_PATH || resolve(root, 'data/rooms.sqlite');
@@ -31,8 +32,16 @@ const listeners = new Map();
 const usePolling = process.env.ROOM_SYNC === 'poll';
 const lastSeen = new Map();
 const presenceWindow = 15_000;
-const types = { html:'text/html', js:'text/javascript', css:'text/css', woff2:'font/woff2', png:'image/png', webp:'image/webp' };
-const assets = new Map(['/index.html','/app.js','/share.js','/style.css','/assets/soft-ui.woff2','/assets/icon.png','/assets/brand.png','/assets/writing-notes.webp'].map(path => [path, readFileSync(resolve(root, 'public' + path))]));
+const recentReactions = new Map();
+const reactionLifetime = 6000;
+const types = { html:'text/html', js:'text/javascript', css:'text/css', woff2:'font/woff2', png:'image/png', webp:'image/webp', svg:'image/svg+xml', txt:'text/plain' };
+const files = [
+  '/index.html','/app.js','/share.js','/screens.js','/effects.js','/emoji.js','/style.css',
+  '/assets/soft-ui.woff2','/assets/FONT-LICENSE.txt','/assets/icon.png','/assets/brand.png','/assets/writing-notes.webp',
+  '/assets/emoji/LICENSE-2.0.txt','/assets/emoji/NOTICE.txt',
+  ...emoji.flatMap(({code})=>['svg','webp'].map(ext=>`/assets/emoji/${code}.${ext}`))
+];
+const assets = new Map(files.map(path => [path, readFileSync(resolve(root, 'public' + path))]));
 // A shared release directory keeps the entry module, its relative imports and CSS fonts together.
 const releaseHash = createHash('sha256');
 for (const [path, bytes] of assets) releaseHash.update(path).update(bytes);
@@ -72,6 +81,20 @@ async function readBody(req) {
   throw new GameError(400, '请求格式有误');
 }
 const inviteOrigin = process.env.INVITE_ORIGIN ? new URL(process.env.INVITE_ORIGIN).origin : null;
+function publishReaction(id, room, event) {
+  const now=Date.now();
+  const events=(recentReactions.get(event.game)||[]).filter(item=>now-item.time<reactionLifetime);
+  if(events.some(item=>item.sender===event.sender && now-item.time<600))
+    throw new GameError(429,'慢一点，等表情发出去吧');
+  event.time=now;
+  event.id=randomBytes(9).toString('base64url');
+  events.push(event);
+  recentReactions.set(event.game,events);
+  for(const {res,player} of listeners.get(id)||[]){
+    if(room.players.includes(player))res.write('event: reaction\ndata: '+JSON.stringify(event)+'\n\n');
+  }
+  return event;
+}
 function clientState(room, player) {
   const state=view(room,player);
   if(state.phase==='lobby' && inviteOrigin)state.inviteOrigin=inviteOrigin;
@@ -81,7 +104,9 @@ function clientState(room, player) {
     times.set(player,now);
     lastSeen.set(room.code,times);
     state.sync='poll';
-    state.partnerOnline=room.players.every(id=>now-(times.get(id)||0)<presenceWindow);
+    state.offline=room.players.flatMap((id,i)=>now-(times.get(id)||0)<presenceWindow?[]:[i]);
+    state.partnerOnline=!state.offline.length;
+    state.reactions=(recentReactions.get(room.game)||[]).filter(event=>now-event.time<reactionLifetime);
   }
   return state;
 }
@@ -90,8 +115,9 @@ function sendState(stream, room) {
 }
 function sendPresence(group,room) {
   const connected = new Set([...group].map(stream => stream.player));
-  const allOnline=room.players.every(p=>connected.has(p));
-  for (const {res} of group) res.write('event: presence\ndata: ' + allOnline + '\n\n');
+  const offline=room.players.flatMap((player,i)=>connected.has(player)?[]:[i]);
+  const message='event: presence\ndata: '+!offline.length+'\n\nevent: offline\ndata: '+JSON.stringify(offline)+'\n\n';
+  for (const {res} of group) res.write(message);
 }
 function subscribe(id, player, room, res) {
   if (!room.players.includes(player)) throw new GameError(403,'请先加入房间');
@@ -113,6 +139,9 @@ function subscribe(id, player, room, res) {
 }
 setInterval(() => {
   purge.run(Date.now() - day);
+  for(const [game,events] of recentReactions){
+    if(Date.now()-events.at(-1).time>=reactionLifetime)recentReactions.delete(game);
+  }
   for(const [game,times] of lastSeen){
     for(const [id,seen] of times)if(seen<Date.now()-presenceWindow)times.delete(id);
     if(!times.size)lastSeen.delete(game);
@@ -145,18 +174,23 @@ const server = http.createServer(async (req,res) => {
         if(!found || found.modified<=Date.now()-day)throw new GameError(404,'找不到房间，请检查房间码');
         return json(res,200,{id:found.id});
       }
-      const route = /^\/api\/rooms\/([a-zA-Z0-9_-]{16})(?:\/(events|join|start|name|leave|submit|next|agree|unvote|again|unready|stop|cancel))?$/.exec(path);
+      const route = /^\/api\/rooms\/([a-zA-Z0-9_-]{16})(?:\/(events|join|start|name|settings|react|leave|submit|next|agree|unvote|again|unready|stop|cancel))?$/.exec(path);
       if (!route) throw new GameError(404,'房间链接无效');
       const [,id,action] = route;
       const room = getRoom(id);
       if (req.method === 'GET' && action === 'events') return subscribe(id,player,room,res);
       if (req.method === 'GET' && !action) return json(res,200,clientState(room,player));
+      if (body && action==='react') return json(res,200,publishReaction(id,room,reaction(room,player,body)));
       if (body && action && action !== 'events') {
         // No asynchronous work between load, transition and commit in this single process.
         change(room, player, action, body);
         room.version += 1;
         save.run(JSON.stringify(room),Date.now(),id);
-        for (const stream of listeners.get(id) || []) sendState(stream,room);
+        const group=listeners.get(id);
+        if(group){
+          for (const stream of group) sendState(stream,room);
+          if(action==='leave'||action==='start')sendPresence(group,room);
+        }
         return json(res,200,clientState(room,player));
       }
       throw new GameError(405,'请求方式有误');
@@ -165,7 +199,7 @@ const server = http.createServer(async (req,res) => {
     const versioned = path.startsWith(assetBase + '/');
     const file = page ? '/index.html' : versioned ? path.slice(assetBase.length) : path;
     if (!assets.has(file) || (versioned && file === '/index.html') || !['GET','HEAD'].includes(req.method)) throw new GameError(404,'页面不存在');
-    res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' data:; script-src 'self'; style-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'");
+    res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' data: blob:; script-src 'self'; style-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'");
     const mime=types[file.split('.').pop()];
     res.writeHead(200,{'Content-Type':mime + (mime.startsWith('text/') ? '; charset=utf-8' : ''), 'Cache-Control':versioned ? 'public, max-age=31536000, immutable' : 'no-store'});
     res.end(req.method === 'HEAD' ? undefined : assets.get(file));

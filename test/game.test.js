@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {change, createRoom, restoreRoom, view} from '../game.js';
+import {change, createRoom, reaction, restoreRoom, view} from '../game.js';
 
 function table(count=4){
   const room=createRoom('a','阿青'), people=['a','b','c','d'].slice(0,count);
@@ -90,4 +90,53 @@ test('邀请页能区分空位、满房、进行中和已结束，仅向成员�
   assert.equal(status().phase,'locked');
   for(const id of room.players)change(room,id,'submit',{game:room.game,round:1,word:'月光'});
   assert.deepEqual(status(),{phase:'finished',version:room.version});
+});
+
+test('表情只对应当前回合已揭晓的纸条，结算只回应本局',()=>{
+  const {room,act}=table(2);
+  const event={game:room.game,round:1,target:1,code:'1fae0'};
+  act('a','submit','草地');
+  assert.throws(()=>reaction(room,'a',event));
+  act('b','submit','汽水');
+  assert.throws(()=>reaction(room,'visitor',event));
+  assert.throws(()=>reaction(room,'a',{...event,target:2}));
+  assert.throws(()=>reaction(room,'a',{...event,code:'invalid'}));
+  assert.deepEqual(reaction(room,'a',{...event,sender:1}),{...event,sender:0});
+  act('a','next');
+  assert.throws(()=>reaction(room,'a',event));
+  assert.equal(reaction(room,'b',event).round,1);
+  act('b','next');
+  act('a','submit','春天');act('b','submit','春天');
+  const final={...event,round:2,target:-1};
+  assert.equal(reaction(room,'a',final).target,-1);
+  assert.throws(()=>reaction(room,'b',{...final,target:0}));
+  act('a','again');act('b','again');
+  assert.throws(()=>reaction(room,'a',final));
+});
+
+test('跨轮去重由房主选择，同轮仍可撞词，重开后重新计时并清空旧词',()=>{
+  const room=createRoom('a');
+  change(room,'b','join',{});
+  const options={game:room.game,topic:' 夏天 ',noRepeat:true};
+  assert.equal(view(room,'b').rules.noRepeat,false);
+  assert.throws(()=>change(room,'b','settings',options));
+  change(room,'a','settings',options);
+  change(room,'a','start',options);
+  assert.equal(view(room,'b').rules.topic,'夏天');
+  function act(player,action,word){
+    const {game,round}=view(room,player);
+    change(room,player,action,{word,game,round});
+  }
+  act('a','submit','草地');act('b','submit',' 汽水');
+  act('a','next');
+  assert.throws(()=>act('a','submit','汽水 '),/已经写过/);
+  assert.equal(view(room,'a').phase,'write');
+  act('a','submit','西瓜');act('b','next');act('b','submit','西瓜');
+  assert.equal(view(room,'b').phase,'done');
+  assert.equal(view(room,'a').elapsedMs,room.endedAt-room.startedAt);
+  act('a','again');act('b','again');
+  assert.equal(room.endedAt,null);
+  assert.equal(view(room,'b').rules.noRepeat,true);
+  act('a','submit','西瓜');act('b','stop');
+  assert.throws(()=>reaction(room,'a',{game:room.game,round:1,code:'1f602',target:-1}));
 });

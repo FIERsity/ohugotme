@@ -1,12 +1,18 @@
-import {openShare, resultText, seatOrder} from './share.js';
+import {openShare, formatTime} from './share.js';
+import {art, escape, frame, invitePanel, navigation, people, primary, rematch,
+  roundStatus, rules, scene, secondary, settingsForm, voteButton} from './screens.js';
+import {chooseReaction, closeReactions, receiveReaction, transition} from './effects.js';
 const app = document.querySelector('#app');
 const feedback = document.querySelector('#message');
 const roomId = location.pathname.match(/^\/r\/([A-Za-z0-9_-]{16})\/?$/)?.[1];
 const endpoint = '/api/rooms/' + roomId;
+document.body.classList.toggle('playing',Boolean(roomId));
+const nav=document.querySelector('#nav');
+const inviteUrl=()=>`${state.inviteOrigin || location.origin}/r/${roomId}`;
 let state, stream, busy = false, noticeTimer, rematchRequest;
 function setBusy(value) {
   busy=value;
-  for(const button of app.querySelectorAll('button'))button.disabled=value;
+  for(const button of document.querySelectorAll('#app button[data-action],#nav button'))button.disabled=value;
   const start=app.querySelector('[data-action="start"]');
   if(start)start.disabled=value || state.members.length<2;
   syncInput();
@@ -16,17 +22,25 @@ function syncInput() {
   if(!input)return;
   input.readOnly=busy;
   app.querySelector('#compose button').disabled=busy || !input.value.trim();
+  input.classList.toggle('lengthy',input.value.length>6 || input.value.includes('\n'));
+  if(!CSS.supports('field-sizing','content')){
+    input.style.height='auto';
+    input.style.height=input.scrollHeight+'px';
+  }
 }
 const endDialog = document.querySelector('#end-dialog');
 const livePhases = new Set(['lobby','write','wait','reveal']);
 const lastRoomKey = 'paper.lastRoom';
-let pendingEnd, presenceTimer, retryTimer, partnerOffline = false, reconnecting = false;
+let pendingEnd, presenceTimer, retryTimer, offline=[], reconnecting = false;
 let polling=false, pollInFlight=false, pollTimer, inviteName;
-const escape = text => String(text ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-function notice(text) {
+function clearNotice(){
   clearTimeout(noticeTimer);
+  feedback.textContent='';
+}
+function notice(text) {
+  clearNotice();
   feedback.textContent = text;
-  noticeTimer = setTimeout(() => { feedback.textContent=''; }, 5000);
+  noticeTimer = setTimeout(clearNotice,2800);
 }
 async function api(url, body) {
   const options = body ? {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)} : {};
@@ -39,9 +53,6 @@ async function api(url, body) {
     return data;
   }finally{clearTimeout(timeout)}
 }
-const primary = (action,label) => '<button class="primary" data-action="'+action+'">'+label+'</button>';
-const secondary = (action,label) => '<button class="secondary" data-action="'+action+'">'+label+'</button>';
-const colors=['yellow','blue','green','pink'];
 const toolsDialog=document.querySelector('#room-tools');
 const toolsContent=document.querySelector('#tools-content');
 document.querySelector('#tools-close').onclick=()=>toolsDialog.close();
@@ -56,14 +67,13 @@ function storedName(){
 function storeName(name){
   try{localStorage.setItem('paper.nickname',name)}catch{}
 }
-const illustration = new URL('./assets/writing-notes.webp', import.meta.url);
-const art = '<img class="art" width="1200" height="800" src="'+illustration.href+'" alt="铅笔在淡黄纸条上写字，钢笔在淡蓝纸条上写字">';
 function home() {
-  app.innerHTML='<section class="home"><div class="homecopy"><h1>想到一块了！</h1><p class="about"><span>2–4 人一起玩，各自写下一个词。</span><span>看看第几轮能想到一块！</span></p><div class="home-actions">'+primary('create','和朋友玩')+secondary('enter-code','输入房间码')+'</div></div>'+art+'</section>'+rules();
+  app.innerHTML=`<section class="home"><div class="homecopy">
+    <h1>想到一块了！</h1>
+    <p class="about"><span>2–4 人一起玩，各自写下一个词。</span><span>看看第几轮能想到一块！</span></p>
+    <div class="home-actions">${primary('create','和朋友玩')}${secondary('enter-code','输入房间码')}</div>
+    </div>${art}</section>${rules()}`;
   offerResume();
-}
-function rules() {
-  return '<details class="rules"><summary>怎么玩</summary><p>2–4 人入座后，由房主开始。</p><p>大家各自写一个心里想着的词，都写好后一起揭晓。</p><p>直到大家想到一块了！</p></details>';
 }
 async function offerResume() {
   try {
@@ -94,132 +104,77 @@ function rememberRoom(s) {
     else if(localStorage.getItem(lastRoomKey)===roomId) localStorage.removeItem(lastRoomKey);
   } catch {}
 }
-function frame(content, s={}, heading) {
-  const titles={lobby:'等朋友来',invite:'朋友邀请你玩《想到一块了！》',closed:'房间已取消',full:'四个座位都坐满了',locked:'这局已经开始了',finished:'这局已经结束了',done:'本局结果',stopped:'这局结束了'};
-  const title=heading || (s.phase==='lobby' && s.members.length===4?'大家到齐了':titles[s.phase]) || ('第'+s.round+'轮');
-  const control = livePhases.has(s.phase)
-    ? '<button class="room-action" data-action="end-dialog">'+(s.phase==='lobby'?(s.seat===0?'取消房间':'离开房间'):'结束游戏')+'</button>'
-    : '';
-  return '<article class="room"><header class="roomhead"><h1>'+escape(title)+'</h1>'+control+'</header><p id="presence" class="presence" role="status" hidden></p>'+content+'</article>';
-}
 function draftKey(s){return 'paper:'+roomId+':'+s.game+':'+s.round}
 function draft(op,s,value) {
   try { const key=draftKey(s); if(op==='get')return sessionStorage.getItem(key)||''; if(op==='set')sessionStorage.setItem(key,value);else sessionStorage.removeItem(key); } catch {}
   return '';
 }
-function label(color,who) {
-  return '<span class="label '+color+'"><i class="dot"></i>'+escape(who)+'</span>';
+let clockStart;
+function tick(){
+  const clock=document.querySelector('#clock');
+  if(clock)clock.textContent=formatTime(Math.max(0,performance.now()-clockStart));
 }
-function memberName(s,i){
-  return s.members[i].name+(i===s.seat?'（你）':'');
-}
-function note(s,i){
-  const word=s.words[i], color=colors[s.members[i].color];
-  const hidden=word===null;
-  const content=hidden ? '<span class="hidden-word">'+(s.ready[i]?'已写好':'还在想')+'</span>'
-    : '<div dir="auto" class="word '+(Array.from(word).length>8?'long':'')+'">'+escape(word)+'</div>';
-  return '<div class="note '+color+'">'+label(color,memberName(s,i))+content+'</div>';
-}
-function historyList(s){
-  if(!s.history.length)return '';
-  const finished=s.phase==='done'||s.phase==='stopped';
-  const rows=finished?[...s.history].reverse():s.history;
-  const order=seatOrder(s.members);
-  const title=finished?'这局写过的词':'前几轮写了什么';
-  return '<section class="past"><h3>'+title+'</h3>'+rows.map(r=>{
-    const last=finished && r===rows.at(-1);
-    const entries=order.map(i=>'<div class="record-entry">'+label(colors[s.members[i].color],s.members[i].name)+'<span dir="auto" class="usertext">'+escape(r.words[i])+'</span></div>').join('');
-    return '<div class="record-round row" data-round="'+r.round+'"><small>第'+r.round+'轮'+(last?' · 最后一轮':'')+'</small><div class="record-words">'+entries+'</div></div>';
-  }).join('')+'</section>';
-}
-function rematch(s){
-  const n=s.rematchVotes.filter(Boolean).length;
-  const message=n?'想再玩一局：'+n+' / '+s.members.length+' 人':'';
-  return (message?'<p class="status">'+message+'</p>':'')+'<div class="choices">'+
-    primary('share','分享这局')+(s.again?secondary('unready','取消等待'):secondary('again','再玩一局'))+
-    '<a class="quiet" href="/">返回首页</a></div>';
-}
-function formattedCode(code){return code.slice(0,4)+' '+code.slice(4)}
-function invitePanel(s){
-  const url=(s.inviteOrigin || location.origin)+'/r/'+roomId;
-  return '<div class="invite-line"><span>房间码</span><b>'+escape(formattedCode(s.code))+'</b>'+secondary('copy-code','复制房间码')+'</div>'+
-    '<input class="url" aria-label="邀请链接" readonly value="'+escape(url)+'"><div class="choices">'+secondary('copy','复制邀请链接')+'</div>';
-}
-function lobby(s){
-  const seats=colors.map((color,c)=>{
-    const i=s.members.findIndex(m=>m.color===c);
-    if(i<0)return '<button class="seat vacant '+color+'" data-action="invite" aria-label="邀请朋友到空位"><span aria-hidden="true">＋</span>邀请朋友</button>';
-    const own=i===s.seat;
-    const content='<span class="seat-tag">'+(i===0?'房主':'玩家')+(own?' · 你':'')+'</span><strong>'+escape(s.members[i].name)+'</strong>'+(own?'<small>改昵称</small>':'');
-    return own?'<button class="seat '+color+'" data-action="rename">'+content+'</button>':'<div class="seat '+color+'">'+content+'</div>';
-  }).join('');
-  return '<p class="lobby-count">'+s.members.length+' / 4 人入座</p><div class="seats">'+seats+'</div>'+(s.members.length<4?invitePanel(s):'')+
-    (s.seat===0?'<button class="primary" data-action="start" '+(s.members.length<2?'disabled':'')+'>开始游戏</button>':'<p class="status">等房主开始游戏…</p>');
-}
-function writeStatus(s){
-  const names=s.members.filter((m,i)=>i!==s.seat && s.ready[i]).map(m=>m.name);
-  if(names.length)return names.join('、')+'已经写好了……';
-  return s.positions.some(p=>p<s.round-1)?'还有人在看上一轮的纸条':'';
-}
-function scene(s){
-  if(s.phase==='lobby')return lobby(s);
-  if(s.phase==='invite')return '<p class="lobby-count">2–4 人一起玩</p><div class="lobbyart">'+art+'</div><label class="field">你的昵称（选填）<input id="join-name" maxlength="32" placeholder="怎么称呼你？" value="'+escape(inviteName??storedName())+'"></label><div class="lobbyactions">'+primary('join','加入游戏')+'</div>'+rules();
-  if(s.phase==='full')return '<p class="status">有空位时，这里会自动显示加入按钮。</p><a class="back" href="/">返回首页</a>';
-  if(['closed','finished','locked'].includes(s.phase))return '<a class="back" href="/">返回首页</a>';
-  if(s.phase==='done'||s.phase==='stopped'){
-    const summary=resultText(s);
-    return '<section class="result"><h2>'+escape(summary.title)+'</h2><p class="result-word">'+escape(summary.detail)+'</p></section>'+rematch(s)+historyList(s);
-  }
-  const mine=colors[s.members[s.seat].color];
-  let content='';
-  if(s.phase==='write'){
-    content='<form id="compose"><label class="composer '+mine+'" for="word">'+label(mine,memberName(s,s.seat))+'<textarea id="word" rows="1" aria-label="写下你想到的词" placeholder="写下你想到的词" required></textarea></label><div class="choices"><button class="primary" type="submit">写好了</button></div></form><p class="status" aria-live="polite" id="other-ready">'+escape(writeStatus(s))+'</p>';
-  }else{
-    content='<div class="notes">'+seatOrder(s.members).map(i=>note(s,i)).join('')+'</div>';
-    if(s.phase==='wait')content+='<p class="status" role="status">等大家写好…（'+s.ready.filter(Boolean).length+' / '+s.members.length+'）</p>';
-    if(s.phase==='reveal'){
-      const ahead=s.positions.some(p=>p>s.round-1), votes=s.votes.filter(Boolean).length;
-      if(ahead)content+='<p class="status">已经有人进入下一轮</p>';
-      else if(votes)content+='<p class="status">觉得想到一块了：'+votes+' / '+s.members.length+' 人</p>';
-      const agree=s.votes[s.seat]?secondary('unvote','撤回认可'):votes?primary('agree','我也觉得'):secondary('agree','我觉得我们想到一块了');
-      content+='<div class="choices">'+(votes && !s.votes[s.seat]?agree+secondary('next','写下一轮'):primary('next','写下一轮')+(ahead?'':agree))+'</div>';
-    }
-  }
-  return content+historyList(s);
-}
+setInterval(tick,500);
 function update(s) {
   const old=state;
-  if(old?.version && s.version && old.version>=s.version)return;
-  if(old && old.phase!==s.phase){clearTimeout(noticeTimer);feedback.textContent=''}
+  if(old?.version && s.version && old.version>s.version)return;
+  if(s.offline)offline=s.offline;
+  const reactions=s.reactions;
+  if(reactions?.length)queueMicrotask(()=>{
+    for(const event of reactions)receiveReaction(event,state,!old || old.game!==s.game);
+  });
+  delete s.reactions;
+  if(old?.version && old.version===s.version){showPresence();return}
+  if(old && old.phase!==s.phase)clearNotice();
   if(old?.phase==='invite')inviteName=document.querySelector('#join-name')?.value;
   state=s;
+  if(s.elapsedMs!=null)clockStart=performance.now()-s.elapsedMs;
+  const sameScene=old?.game===s.game && old?.round===s.round && old?.phase===s.phase;
+  if(!sameScene){
+    closeReactions();
+    nav.innerHTML=navigation(s);
+  }
   if(toolsDialog.open && (old?.phase!==s.phase || (s.members?.length===4 && toolsContent.querySelector('.invite-line'))))toolsDialog.close();
   if(old?.game && s.game!==old.game && document.querySelector('#share-dialog').open)document.querySelector('#share-dialog').close();
   rememberRoom(s);
   if(endDialog.open && !validEnd(s))endDialog.close();
-  if(s.phase==='write' && old?.phase==='write' && old.game===s.game && old.round===s.round){
-    document.querySelector('#other-ready').textContent=writeStatus(s);
-  }else if(old?.phase!=='invite' || s.phase!=='invite'){
+  if(sameScene && s.phase==='write'){
+    document.querySelector('#other-ready').innerHTML=people(s);
+    document.querySelector('#round-status').textContent=roundStatus(s);
+  }else if(sameScene && s.phase==='reveal'){
+    document.querySelector('#round-status').textContent=roundStatus(s);
+    document.querySelector('.reveal-actions .secondary').outerHTML=voteButton(s);
+  }else if(sameScene && ['done','stopped'].includes(s.phase)){
+    document.querySelector('.rematch').innerHTML=rematch(s);
+  }else if(!sameScene || !['invite','full'].includes(s.phase)){
+    const from=app.querySelector('.composer')?.getBoundingClientRect();
     const y=window.scrollY;
     const resetScroll=old && (s.game!==old.game || s.round!==old.round || (old.phase!==s.phase && ['done','stopped'].includes(s.phase)));
     const anchor = y > 0 && !resetScroll && old?.game === s.game
       ? [...app.querySelectorAll('.row[data-round]')].find(row => row.getBoundingClientRect().bottom > 0 && row.getBoundingClientRect().top < innerHeight)
       : null;
     const offset = anchor?.getBoundingClientRect().top;
-    app.innerHTML=frame(scene(s),s);
-    if(busy)setBusy(true);
+    app.innerHTML=frame(scene(s,inviteName??storedName()),s);
     const input=document.querySelector('#word');
     if(input){
       input.value=draft('get',s);syncInput();
-      input.addEventListener('input',()=>{draft('set',s,input.value);syncInput()});
+      input.addEventListener('input',()=>{
+        clearNotice();
+        draft('set',s,input.value);
+        syncInput();
+        if(document.body.classList.contains('typing'))fitKeyboard();
+      });
     }
+    if(old?.phase==='write')fitKeyboard();
     if(old?.phase==='write' && s.phase!=='write')draft('clear',old);
-    if(s.phase==='reveal' && old?.phase!=='reveal')app.querySelector('.notes')?.classList.add('fresh');
     const restored = anchor && app.querySelector('[data-round="'+anchor.dataset.round+'"]');
     if(resetScroll)window.scrollTo(0,0);
     else if(restored) window.scrollBy(0,restored.getBoundingClientRect().top-offset);
     else if(old?.round===s.round && y>0)window.scrollTo(0,y);
+    transition(old,s,from);
   }
+  if(busy)setBusy(true);
+  tick();
   showPresence();
   if((stream && s.seat===undefined) || (polling && !needsPolling(s)))closeStream();
   connect();
@@ -227,9 +182,10 @@ function update(s) {
 function showPresence() {
   const el=document.querySelector('#presence');
   if(!el)return;
-  const away=partnerOffline && state.seat!==undefined && ['write','wait','reveal'].includes(state.phase);
+  const names=offline.filter(i=>i!==state.seat).map(i=>state.members?.[i]?.name).filter(Boolean);
+  const away=names.length && ['write','wait','reveal'].includes(state.phase);
   el.hidden=!reconnecting && !away;
-  el.textContent=reconnecting?'连接中，正在恢复房间…':away?'有玩家暂时离开了，回来后可以继续。':'';
+  el.textContent=reconnecting?'连接中，正在恢复房间…':away?names.join('、')+'暂时离开了，回来后可以继续。':'';
 }
 function validEnd(s) {
   return pendingEnd && livePhases.has(s.phase) && s.game===pendingEnd.game &&
@@ -269,7 +225,6 @@ async function pollRoom() {
     const latest=await api(endpoint);
     if(!polling)return;
     reconnecting=false;
-    partnerOffline=latest.partnerOnline===false;
     update(latest);
     showPresence();
   } catch(err) {
@@ -293,10 +248,12 @@ function connect(){
   if(state.seat===undefined)return;
   const source=new EventSource(endpoint+'/events');
   stream=source;
-  source.addEventListener('presence',e=>{
+  source.addEventListener('reaction',e=>receiveReaction(JSON.parse(e.data),state));
+  source.addEventListener('offline',e=>{
     clearTimeout(presenceTimer);
-    if(e.data==='true'){partnerOffline=false;showPresence()}
-    else presenceTimer=setTimeout(()=>{partnerOffline=true;showPresence()},3500);
+    const absent=JSON.parse(e.data);
+    if(!absent.length){offline=[];showPresence()}
+    else presenceTimer=setTimeout(()=>{offline=absent;showPresence()},3500);
   });
   source.onmessage=e=>{
     reconnecting=false;
@@ -336,26 +293,58 @@ function expired(message){
   closeStream();
   for(const dialog of document.querySelectorAll('dialog[open]'))dialog.close();
   rememberRoom(state);
-  feedback.textContent='';
+  clearNotice();
+  nav.innerHTML='';
   app.innerHTML=frame('<a class="back" href="/">返回首页</a>',state,message);
+  fitKeyboard();
 }
-async function act(action){
+async function act(action,button){
   if(busy)return;
   if(action==='end-dialog'){askEnd();return}
   if(action==='share'){await openShare(state);return}
+  if(action==='credits'){
+    const file=path=>new URL('./assets/'+path,import.meta.url).href;
+    showTools('字体与表情授权',`<div class="credits">
+      <p>界面使用 <a href="${file('FONT-LICENSE.txt')}">资源圆体</a>。</p>
+      <p>静态表情来自 Google <a href="${file('emoji/NOTICE.txt')}">Noto Emoji</a>，采用 <a href="${file('emoji/LICENSE-2.0.txt')}">Apache 2.0</a> 授权。</p>
+      <p>动画使用 Google <a href="https://googlefonts.github.io/noto-emoji-files/">Animated Noto Emoji</a> 原版素材，采用 <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a> 授权。</p></div>`);
+    return;
+  }
+  if(action==='settings'){showTools('玩法设置',settingsForm(state));return}
+  if(action==='react'){
+    const {game,round}=state;
+    const target=Number(button.dataset.target);
+    chooseReaction(button,async code=>{
+      try{
+        const event=await api(endpoint+'/react',{game,round,target,code});
+        receiveReaction(event,state);
+      }catch(error){
+        if(state.game===game && state.round===round)notice(error.status?error.message:'表情发送失败，请重试');
+      }
+    });
+    return;
+  }
   if(action==='enter-code'){
     showTools('用房间码加入','<form id="code-form"><label class="field">房间码<input id="code" maxlength="16" autocapitalize="characters" autocomplete="off" required placeholder="输入 8 位房间码"></label><button class="primary">查找房间</button><p class="status" role="status"></p></form>');
     document.querySelector('#code').focus();return;
   }
-  if(action==='invite'){showTools('邀请朋友',invitePanel(state)+'<p role="status"></p>');return}
+  if(action==='invite'){
+    if(navigator.share){
+      try{
+        await navigator.share({title:'想到一块了！',text:'朋友邀请你玩《想到一块了！》',url:inviteUrl()});
+        return;
+      }catch(error){if(error.name==='AbortError')return}
+    }
+    if(state.phase==='lobby')showTools('邀请朋友',invitePanel(state)+'<p role="status"></p>');
+    return;
+  }
   if(action==='rename'){
     showTools('你的昵称','<form id="name-form"><label class="field">昵称<input id="new-name" maxlength="32" value="'+escape(state.members[state.seat].name)+'"></label><button class="primary">保存昵称</button><p class="status" role="status"></p></form>');
     document.querySelector('#new-name').select();return;
   }
   if(action==='copy'||action==='copy-code'){
     const panel=toolsDialog.open?toolsContent:app;
-    const input=panel.querySelector('.url');
-    const value=action==='copy-code'?state.code:input.defaultValue;
+    const value=action==='copy-code'?state.code:inviteUrl();
     const status=panel===toolsContent?panel.querySelector('[role="status"]'):null;
     function report(message){
       if(status?.isConnected && toolsDialog.open)status.textContent=message;
@@ -363,10 +352,16 @@ async function act(action){
     }
     try {await navigator.clipboard.writeText(value);report(action==='copy-code'?'房间码已复制':'邀请链接已复制')}
     catch {
-      input.value=value;input.focus();input.select();
+      const input=document.createElement('input');
+      input.className='url';
+      input.readOnly=true;
+      input.value=value;
+      input.setAttribute('aria-label',action==='copy-code'?'房间码':'邀请链接');
+      panel.querySelector('.invite-line')?.after(input);
+      input.focus();input.select();
       let copied=false;try{copied=document.execCommand('copy')}catch{}
-      if(copied)input.value=input.defaultValue;
-      else input.addEventListener('blur',()=>{input.value=input.defaultValue},{once:true});
+      if(copied)input.remove();
+      else input.addEventListener('blur',()=>input.remove(),{once:true});
       report(copied?'已复制':'已选中，可以手动复制');
     }
     return;
@@ -393,8 +388,10 @@ async function act(action){
     if(openInput && !endDialog.open)app.querySelector('#word')?.focus({preventScroll:true});
   }
 }
-toolsContent.addEventListener('click',e=>{const b=e.target.closest('[data-action]');if(b)act(b.dataset.action)});
-app.addEventListener('click',e=>{const b=e.target.closest('[data-action]');if(b)act(b.dataset.action)});
+document.addEventListener('click',e=>{
+  const button=e.target.closest('[data-action]');
+  if(button && button.dataset.action!=='join')act(button.dataset.action,button);
+});
 document.addEventListener('click',async e=>{
   const link=e.target.closest('a[href="/"]');
   const pending=rematchRequest;
@@ -416,7 +413,34 @@ document.addEventListener('click',async e=>{
     if(err.status===409)try{update(await api(endpoint))}catch{}
   } finally {setBusy(false)}
 });
-app.addEventListener('submit',e=>{if(e.target.id==='compose'){e.preventDefault();act('submit')}});
+app.addEventListener('submit',e=>{
+  e.preventDefault();
+  if(e.target.id==='compose')act('submit');
+  if(e.target.id==='join-form')act('join');
+});
+function fitKeyboard(){
+  const input=app.querySelector('#word');
+  const viewport=window.visualViewport;
+  const typing=input && document.activeElement===input && viewport?.scale===1;
+  const covered=typing?Math.max(0,innerHeight-viewport.height):0;
+  document.body.style.setProperty('--keyboard',covered+'px');
+  document.body.classList.toggle('typing',covered>110);
+  if(!typing || !covered)return;
+  const submit=app.querySelector('.submit').getBoundingClientRect();
+  const bottom=viewport.height+viewport.offsetTop;
+  const shift=Math.min(submit.bottom-bottom+12,input.getBoundingClientRect().top-viewport.offsetTop-12);
+  if(shift>0)window.scrollBy(0,shift);
+}
+window.visualViewport?.addEventListener('resize',fitKeyboard);
+// Keep the keyboard open until the native click submits the form. Blurring on
+// mouse down can move the button out from under a finger before the click.
+app.addEventListener('mousedown',event=>{
+  if(event.target.closest('.submit') && document.activeElement?.id==='word' && document.body.classList.contains('typing')){
+    event.preventDefault();
+  }
+});
+app.addEventListener('focusin',fitKeyboard);
+app.addEventListener('focusout',()=>requestAnimationFrame(fitKeyboard));
 toolsContent.addEventListener('submit',async e=>{
   e.preventDefault();
   const form=e.target, button=form.querySelector('button');
@@ -425,6 +449,11 @@ toolsContent.addEventListener('submit',async e=>{
     if(form.id==='code-form'){
       const {id}=await api('/api/rooms/lookup',{code:form.querySelector('input').value});
       if(toolsDialog.open && form.isConnected)location.assign('/r/'+id);
+    }else if(form.id==='settings-form'){
+      const topic=form.querySelector('#topic').value;
+      const noRepeat=form.querySelector('#no-repeat').checked;
+      update(await api(endpoint+'/settings',{game:state.game,topic,noRepeat}));
+      toolsDialog.close();
     }else{
       const name=form.querySelector('input').value;
       const s=await api(endpoint+'/name',{game:state.game,name});

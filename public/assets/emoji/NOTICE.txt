@@ -1,0 +1,9 @@
+Animated Noto Emoji by Google
+https://googlefonts.github.io/noto-emoji-files/
+The original animated WebP files are used under CC BY 4.0.
+https://creativecommons.org/licenses/by/4.0/
+
+Noto Emoji 2D SVG by Google
+Copyright 2013 Google, Inc. All Rights Reserved.
+https://github.com/googlefonts/noto-emoji/tree/main/2D/svg
+Licensed under the Apache License, Version 2.0. See LICENSE-2.0.txt.

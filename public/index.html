@@ -6,8 +6,17 @@
 <link rel="preload" as="font" type="font/woff2" href="__ASSET_BASE__/assets/soft-ui.woff2" crossorigin>
 <link rel="stylesheet" href="__ASSET_BASE__/style.css"><script type="module" src="__ASSET_BASE__/app.js"></script>
 </head><body>
-<header class="site"><a href="/" class="brand"><img src="__ASSET_BASE__/assets/brand.png" width="156" height="42" alt="想到一块了！"></a><span>red-pandas.com</span></header>
+<header class="site">
+  <a href="/" class="brand"><img src="__ASSET_BASE__/assets/brand.png" width="156" height="42" alt="想到一块了！"></a>
+  <span class="domain">red-pandas.com</span>
+  <div class="room-tools">
+    <button id="sound" type="button" aria-label="音效" aria-pressed="true"><span class="speaker" aria-hidden="true"></span></button>
+    <span id="nav"></span>
+  </div>
+</header>
 <main id="app"><p class="loading">正在打开…</p></main>
+<dialog id="reaction-menu" aria-label="选择一个表情"><div class="reaction-grid" tabindex="-1" autofocus></div></dialog>
+<div id="announcer" role="status" class="sr-only"></div>
 <dialog id="end-dialog" aria-labelledby="end-title" aria-describedby="end-detail">
   <h2 id="end-title"></h2><p id="end-detail"></p>
   <div class="choices"><button class="secondary" id="dismiss" autofocus>继续玩</button><button class="primary" id="confirm-end"></button></div>

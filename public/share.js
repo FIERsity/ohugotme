@@ -2,6 +2,12 @@
 export function seatOrder(members){
   return members.map((_,i)=>i).sort((a,b)=>members[a].color-members[b].color);
 }
+export function formatTime(ms){
+  const seconds=Math.floor(ms/1000);
+  const fields=[Math.floor(seconds/60)%60,seconds%60];
+  if(seconds>=3600)fields.unshift(Math.floor(seconds/3600));
+  return fields.map(n=>String(n).padStart(2,'0')).join(':');
+}
 
 export function resultText(s){
   if(s.phase==='stopped'){
@@ -9,89 +15,142 @@ export function resultText(s){
   }
   const final=s.history[0], words=[...new Set(final.words.map(word=>word.trim()))];
   const title='经过 '+final.round+' 轮，我们想到一块了！';
-  const detail=words.length===1?'想到的是「'+words[0]+'」':'大家认同的词：'+words.join('、');
-  return {title,detail};
+  const answer=words.join('、');
+  const detail=words.length===1?`想到的是「${answer}」`:`大家认同的词：${answer}`;
+  return {title,answer,detail};
 }
 
-const palette=['#a87b2a','#557f94','#537d61','#ab667d'];
-const width=720, margin=46, maxHeight=8192;
+const papers=['#ffedb8','#dcecf4','#e1eed9','#f6dfe3'];
+const palette=['#ba882d','#5c8eaa','#689064','#ba7283'];
+const width=720, margin=44, maxHeight=8192;
 const font='system-ui, "PingFang SC", "Microsoft YaHei", sans-serif';
 const segmenter=typeof Intl.Segmenter==='function'?new Intl.Segmenter(undefined,{granularity:'grapheme'}):null;
+const cardWidth=(width-2*margin-16)/2;
+const top=132;
+const bottom=maxHeight-80;
 
+function wrap(context,text,size,maxWidth){
+  context.font=`500 ${size}px ${font}`;
+  const lines=[];
+  let row='',length=0;
+  for(const item of segmenter?segmenter.segment(text):text){
+    const ch=typeof item==='string'?item:item.segment;
+    const newline=/[\n\r]/.test(ch);
+    const w=context.measureText(ch).width;
+    if(newline || (row && length+w>maxWidth)){
+      lines.push(row);row='';length=0;
+      if(newline)continue;
+    }
+    row+=ch;
+    length+=w;
+  }
+  lines.push(row);
+  return lines;
+}
+
+// Paginate before drawing so even very long notes fit mobile canvas limits.
 function layout(s){
   const measure=document.createElement('canvas').getContext('2d');
-  const pages=[[]];
-  let y=125;
-  function ensure(space){
-    if(y+space>maxHeight-70){pages.push([]);y=125}
+  const pages=[{blocks:[],y:top}];
+  const order=seatOrder(s.members);
+  function place(block){
+    if(pages.at(-1).y+block.height>bottom)pages.push({blocks:[],y:top});
+    const page=pages.at(-1);
+    page.blocks.push({...block,y:page.y});
+    page.y+=block.height;
   }
-  function line(text,size,options={}){
-    const {indent=0,color='#413931',bold=false,dot=null}=options;
-    measure.font=(bold?'600 ':'400 ')+size+'px '+font;
-    const max=width-2*margin-indent, step=Math.ceil(size*1.5);
-    let row='', rowWidth=0;
-    function flush(){
-      ensure(step);
-      pages.at(-1).push({text:row,x:margin+indent,y,size,color,bold,dot});
-      y+=step;row='';rowWidth=0;
+  const history=[...s.history].reverse();
+  for(const round of history){
+    const last=round===history.at(-1);
+    const title=`第 ${round.round} 轮${last?'  ·  最后一轮':''}`;
+    const cards=order.map(i=>({
+      color:s.members[i].color,
+      names:wrap(measure,s.members[i].name,21,cardWidth-65),
+      words:wrap(measure,round.words[i],33,cardWidth-42)
+    }));
+    for(let i=0;i<cards.length;i+=2){
+      const pair=cards.slice(i,i+2);
+      const count=Math.max(...pair.map(card=>card.words.length));
+      const nameHeight=Math.max(...pair.map(card=>card.names.length))*30;
+      for(let offset=0;offset<count;offset+=151){
+        const lines=Math.min(151,count-offset);
+        const height=80+nameHeight+lines*46;
+        const showTitle=i===0 || offset>0 || pages.at(-1).y+height>bottom;
+        const heading=showTitle?title+(i || offset?'（续）':''):'';
+        const cells=pair.filter(card=>offset<card.words.length).map(card=>({...card,words:card.words.slice(offset,offset+lines)}));
+        place({heading,cells,nameHeight,height:height+(heading?54:0)});
+      }
     }
-    const chars=segmenter?segmenter.segment(text):text;
-    for(const item of chars){
-      const ch=typeof item==='string'?item:item.segment;
-      if(ch.includes('\n')||ch==='\r'){flush();continue}
-      const w=measure.measureText(ch).width;
-      if(row && rowWidth+w>max)flush();
-      row+=ch;rowWidth+=w;
-    }
-    flush();
+    pages.at(-1).y+=18;
   }
-  const history=[...s.history].reverse(), order=seatOrder(s.members);
-  for(const [index,r] of history.entries()){
-    ensure(153);
-    pages.at(-1).push({rule:true,y});y+=18;
-    line('第'+r.round+'轮'+(index===history.length-1?'  ·  最后一轮':''),23,{color:'#82513d',bold:true});
-    y+=8;
-    order.forEach(i=>{
-      ensure(78);
-      const ink=palette[s.members[i].color];
-      line(s.members[i].name,19,{indent:19,color:ink,dot:ink,bold:true});
-      line(r.words[i],28,{indent:19});y+=10;
-    });
-    y+=12;
-  }
-  ensure(135);
-  pages.at(-1).push({rule:true,y});y+=22;
   const summary=resultText(s);
-  line(summary.title,30,{bold:true,color:'#884e35'});
-  line(summary.detail,26);
+  const title=summary.title;
+  const answer=summary.answer??summary.detail;
+  const titleLines=wrap(measure,title,32,width-2*margin-30);
+  const answerLines=wrap(measure,answer,43,width-2*margin-110);
+  for(let i=0;i<answerLines.length;i+=112){
+    const lines=answerLines.slice(i,i+112);
+    place({titleLines,lines,height:132+titleLines.length*48+lines.length*62});
+  }
   return pages;
 }
-async function makeImage(pages,index){
-  const lines=pages[index], last=lines.at(-1);
+
+async function makeImage(pages,index,s){
+  const page=pages[index];
   const canvas=document.createElement('canvas');
-  canvas.width=width; canvas.height=Math.max(350,last.y+Math.ceil(last.size*1.5)+73);
+  canvas.width=width;
+  canvas.height=Math.min(maxHeight,Math.ceil(page.y+66));
   const g=canvas.getContext('2d',{alpha:false});
-  g.fillStyle='#fcf8ec';g.fillRect(0,0,width,canvas.height);
-  g.fillStyle='#874f39';g.textBaseline='top';g.font='600 36px '+font;
-  g.fillText('想到一块了！',margin,38);
-  function paper(x,y,tilt,fill){
-    g.save();g.translate(x,y);g.rotate(tilt);g.fillStyle=fill;
-    if(typeof g.roundRect==='function'){g.beginPath();g.roundRect(-19,-19,38,38,8);g.fill()}
-    else g.fillRect(-19,-19,38,38);
-    g.restore();
+  g.fillStyle='#fffcf5';g.fillRect(0,0,width,canvas.height);
+  g.textBaseline='middle';
+  function text(value,x,y,size,color,align='left',weight=500){
+    g.fillStyle=color;g.textAlign=align;g.font=`${weight} ${size}px ${font}`;
+    g.fillText(value,x,y);
   }
-  paper(width-margin-37,51,-.13,'#edd390');
-  paper(width-margin-18,64,.12,'#aac8d1');
-  for(const item of lines){
-    if(item.rule){g.fillStyle='#d9cfbc';g.fillRect(margin,item.y,width-2*margin,1);continue}
-    if(item.dot){g.fillStyle=item.dot;g.beginPath();g.arc(margin+5,item.y+11,5,0,2*Math.PI);g.fill()}
-    g.font=(item.bold?'600 ':'400 ')+item.size+'px '+font;g.fillStyle=item.color;
-    g.fillText(item.text,item.x,item.y);
+  function sheet(x,y,w,h,color){
+    g.fillStyle=color;
+    g.beginPath();
+    if(g.roundRect)g.roundRect(x,y,w,h,23);
+    else g.rect(x,y,w,h);
+    g.fill();
   }
-  if(pages.length>1){
-    g.font='18px '+font;g.fillStyle='#776c5f';g.textAlign='right';
-    g.fillText((index+1)+' / '+pages.length,width-margin,canvas.height-41);
+  const brand=document.querySelector('.brand img');
+  if(brand?.naturalWidth)g.drawImage(brand,margin-6,28,260,70);
+  else text('想到一块了！',margin,62,36,'#874f39','left',600);
+  const elapsed=s.elapsedMs==null?'':`  ·  ${formatTime(s.elapsedMs)}`;
+  text(s.members.length+' 人'+elapsed,width-margin,63,22,'#766654','right');
+  g.fillStyle='#e9dece';g.fillRect(margin,113,width-2*margin,2);
+  for(const block of page.blocks){
+    if(block.cells){
+      if(block.heading)text(block.heading,margin,block.y+21,24,'#805139');
+      const y=block.y+(block.heading?54:0);
+      const h=block.y+block.height-y-16;
+      for(const [j,card] of block.cells.entries()){
+        const x=block.cells.length===1?(width-cardWidth)/2:margin+j*(cardWidth+16);
+        sheet(x,y,cardWidth,h,papers[card.color]);
+        g.fillStyle=palette[card.color];g.beginPath();g.arc(x+25,y+30,6,0,Math.PI*2);g.fill();
+        card.names.forEach((name,k)=>text(name,x+42,y+30+k*30,21,'#625245'));
+        const mid=y+(h+block.nameHeight)/2;
+        card.words.forEach((word,k)=>text(word,x+cardWidth/2,mid+(k-(card.words.length-1)/2)*46,33,'#45382c','center'));
+      }
+    }else{
+      const center=width/2;
+      block.titleLines.forEach((line,k)=>text(line,center,block.y+34+k*48,32,'#884e35','center',600));
+      const y=block.y+block.titleLines.length*48+46;
+      const h=block.lines.length*62+61;
+      const order=seatOrder(s.members).reverse();
+      for(const [i,seat] of order.entries()){
+        const layer=order.length-i-1;
+        g.save();g.translate(center,y+h/2);
+        g.rotate((layer%2===0?-1:1)*layer*Math.min(.032,10/h));
+        sheet(-282,-h/2,564,h,papers[s.members[seat].color]);
+        g.restore();
+      }
+      block.lines.forEach((line,k)=>text(line,center,y+60+k*62,43,'#4d3725','center',550));
+    }
   }
+  text('ohugotme.red-pandas.com',margin,canvas.height-36,19,'#867461');
+  if(pages.length>1)text(`${index+1} / ${pages.length}`,width-margin,canvas.height-36,19,'#786552','right');
   try {
     const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',0.94));
     if(blob?.type!=='image/jpeg' || !blob.size)throw new Error('无法生成 JPEG');
@@ -126,7 +185,7 @@ export async function openShare(s){
     message.textContent='';
     actions.textContent='正在生成…';nav.replaceChildren();
     try{
-      const blob=await makeImage(pages,page);
+      const blob=await makeImage(pages,page,s);
       const dataURL=await asDataURL(blob);
       if(!current())return;
       img.parentElement.scrollTop=0;
