@@ -4,7 +4,9 @@ import { readFileSync, mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
-import { createRoom, restoreRoom, change, view, reaction, GameError } from './game.js';
+import { createRoom, restoreRoom, change, view, expireVotes, reaction, GameError } from './game.js';
+import {cursor, LiveRoom} from './live.js';
+import {limit, stats, monitor, reportError, scheduleBackups} from './operations.js';
 import { emoji } from './public/emoji.js';
 
 const root = dirname(fileURLToPath(import.meta.url));
@@ -23,20 +25,17 @@ function availableCode(){
 }
 const assignCode=db.prepare('UPDATE rooms SET code=? WHERE id=?');
 for(const row of db.prepare('SELECT id FROM rooms WHERE code IS NULL').all())assignCode.run(availableCode(),row.id);
-const find = db.prepare('SELECT state, code FROM rooms WHERE id=? AND modified>?');
+const find = db.prepare('SELECT state, code, modified FROM rooms WHERE id=? AND modified>?');
 const save = db.prepare('UPDATE rooms SET state=?, modified=? WHERE id=?');
 const insert = db.prepare('INSERT INTO rooms(id,modified,state,code) VALUES(?,?,?,?)');
 const purge = db.prepare('DELETE FROM rooms WHERE modified<=?');
 const day = 86_400_000;
-const listeners = new Map();
-const usePolling = process.env.ROOM_SYNC === 'poll';
-const lastSeen = new Map();
-const presenceWindow = 15_000;
-const recentReactions = new Map();
-const reactionLifetime = 6000;
+const active = new Map();
+monitor(active);
+if (dbPath !== ':memory:' && process.env.BACKUP_DIR) scheduleBackups(db, process.env.BACKUP_DIR);
 const types = { html:'text/html', js:'text/javascript', css:'text/css', woff2:'font/woff2', png:'image/png', webp:'image/webp', svg:'image/svg+xml', txt:'text/plain' };
 const files = [
-  '/index.html','/app.js','/share.js','/screens.js','/effects.js','/emoji.js','/style.css',
+  '/index.html','/app.js','/share.js','/screens.js','/api.js','/storage.js','/sync.js','/dialogs.js','/reactions.js','/effects.js','/emoji.js','/style.css',
   '/assets/soft-ui.woff2','/assets/FONT-LICENSE.txt','/assets/icon.png','/assets/brand.png','/assets/writing-notes.webp',
   '/assets/emoji/LICENSE-2.0.txt','/assets/emoji/NOTICE.txt',
   ...emoji.flatMap(({code})=>['svg','webp'].map(ext=>`/assets/emoji/${code}.${ext}`))
@@ -59,7 +58,7 @@ function identity(req, res) {
 function getRoom(id) {
   const row = find.get(id, Date.now() - day);
   if (!row) throw new GameError(404, '房间已过期或链接有误');
-  return restoreRoom({...JSON.parse(row.state),code:row.code});
+  return {room:restoreRoom({...JSON.parse(row.state),code:row.code}), size:Buffer.byteLength(row.state), modified:row.modified};
 }
 function json(res, status, value) {
   res.writeHead(status, { 'Content-Type':'application/json; charset=utf-8', 'Cache-Control':'no-store' });
@@ -80,87 +79,114 @@ async function readBody(req) {
   } catch {}
   throw new GameError(400, '请求格式有误');
 }
-const inviteOrigin = process.env.INVITE_ORIGIN ? new URL(process.env.INVITE_ORIGIN).origin : null;
-function publishReaction(id, room, event) {
-  const now=Date.now();
-  const events=(recentReactions.get(event.game)||[]).filter(item=>now-item.time<reactionLifetime);
-  if(events.some(item=>item.sender===event.sender && now-item.time<600))
-    throw new GameError(429,'慢一点，等表情发出去吧');
-  event.time=now;
-  event.id=randomBytes(9).toString('base64url');
-  events.push(event);
-  recentReactions.set(event.game,events);
-  for(const {res,player} of listeners.get(id)||[]){
-    if(room.players.includes(player))res.write('event: reaction\ndata: '+JSON.stringify(event)+'\n\n');
-  }
-  return event;
+// Keep only the small membership/version snapshot for unchanged polls.
+// The database is authoritative for every mutation and full response.
+function remember(live, room, modified) {
+  const {players, version, game, closed, readyUntil, again} = room;
+  live.snapshot = {players, version, game, closed, readyUntil, again, modified};
 }
-function clientState(room, player) {
-  const state=view(room,player);
-  if(state.phase==='lobby' && inviteOrigin)state.inviteOrigin=inviteOrigin;
-  if(usePolling && state.seat!==undefined){
-    const times=lastSeen.get(room.code) || new Map();
-    const now=Date.now();
-    times.set(player,now);
-    lastSeen.set(room.code,times);
-    state.sync='poll';
-    state.offline=room.players.flatMap((id,i)=>now-(times.get(id)||0)<presenceWindow?[]:[i]);
-    state.partnerOnline=!state.offline.length;
-    state.reactions=(recentReactions.get(room.game)||[]).filter(event=>now-event.time<reactionLifetime);
-  }
-  return state;
+function commit(id, live, room, modified = Date.now()) {
+  room.version++;
+  save.run(JSON.stringify(room), modified, id);
+  stats.writes++;
+  remember(live, room, modified);
+  live.broadcast(room);
 }
-function sendState(stream, room) {
-  stream.res.write('data: ' + JSON.stringify(clientState(room,stream.player)) + '\n\n');
+function needExpiry(live, room) {
+  const now = Date.now();
+  return room.again?.some((vote, i) => vote && (room.readyUntil[i] <= now || live.absent(room,true).includes(i)));
 }
-function sendPresence(group,room) {
-  const connected = new Set([...group].map(stream => stream.player));
-  const offline=room.players.flatMap((player,i)=>connected.has(player)?[]:[i]);
-  const message='event: presence\ndata: '+!offline.length+'\n\nevent: offline\ndata: '+JSON.stringify(offline)+'\n\n';
-  for (const {res} of group) res.write(message);
-}
-function subscribe(id, player, room, res) {
-  if (!room.players.includes(player)) throw new GameError(403,'请先加入房间');
-  res.writeHead(200, { 'Content-Type':'text/event-stream', 'Cache-Control':'no-cache, no-transform', 'X-Accel-Buffering':'no' });
-  const group = listeners.get(id) || new Set();
-  listeners.set(id,group);
-  const stream = {res, player};
-  group.add(stream);
-  res.on('close', () => {
-    group.delete(stream);
-    if (group.size) {
-      const stored=find.get(id,Date.now()-day);
-      if(stored)sendPresence(group,JSON.parse(stored.state));
-    }
-    else listeners.delete(id);
-  });
-  sendState(stream,room);
-  sendPresence(group,room);
+function refreshVotes(id, live, room, modified) {
+  if (expireVotes(room, live.absent(room,true))) commit(id, live, room, modified);
 }
 setInterval(() => {
-  purge.run(Date.now() - day);
-  for(const [game,events] of recentReactions){
-    if(Date.now()-events.at(-1).time>=reactionLifetime)recentReactions.delete(game);
-  }
-  for(const [game,times] of lastSeen){
-    for(const [id,seen] of times)if(seen<Date.now()-presenceWindow)times.delete(id);
-    if(!times.size)lastSeen.delete(game);
-  }
-  for (const [id, group] of listeners) {
-    const alive = find.get(id, Date.now() - day);
-    for (const {res} of group) {
-      if (alive) res.write(': ping\n\n');
-      else res.end('event: expired\ndata: {}\n\n');
+  const now = Date.now();
+  for (const [id, live] of active) {
+    try {
+      live.maintain(now);
+      const snapshot = live.snapshot;
+      if (snapshot.modified <= now - day) {
+        for (const stream of live.streams) stream.res.end('event: expired\ndata: {}\n\n');
+        active.delete(id);
+        continue;
+      }
+      if (needExpiry(live, snapshot)) {
+        const {room, modified} = getRoom(id);
+        refreshVotes(id, live, room, modified);
+      }
+      if (!live.streams.size && !live.seen.size) active.delete(id);
+      else live.presence(live.snapshot);
+    } catch (error) {
+      reportError('room_maintenance', error);
     }
   }
-}, 25000).unref();
+}, 2000).unref();
+setInterval(() => {
+  try { purge.run(Date.now() - day); }
+  catch (error) { reportError('room_cleanup', error); }
+}, 60_000).unref();
+
+function handleRoom(req, res, url, id, action, player, body) {
+  const known = cursor(url.searchParams);
+  const reading = req.method === 'GET' && !action;
+  let live = active.get(id);
+  const current = live?.snapshot;
+  if (reading && known && current && current.modified > Date.now() - day &&
+      known.version === current.version && known.game === current.game &&
+      !current.closed && current.players.includes(player) && !needExpiry(live, current)) {
+    live.touch(player);
+    live.presence(current);
+    stats.unchanged++;
+    return json(res, 200, live.state(current, player, known));
+  }
+  const {room, size, modified} = getRoom(id);
+  if (reading && url.searchParams.has('preview')) {
+    return json(res, 200, {phase:view(room, player).phase});
+  }
+  if (!live) {
+    live = new LiveRoom();
+    remember(live, room, modified);
+  }
+  if (room.players.includes(player) && !room.closed) {
+    active.set(id, live);
+    refreshVotes(id, live, room, modified);
+    live.touch(player);
+  }
+  if (req.method === 'GET' && action === 'events') return live.subscribe(room, player, res, known);
+  if (reading) {
+    live.presence(room);
+    return json(res, 200, live.state(room, player, known));
+  }
+  if (!body || !action || action === 'events') throw new GameError(405,'请求方式有误');
+  if (action === 'react') return json(res, 200, live.react(room, reaction(room, player, body)));
+  // Reserve space for all players to finish an existing round, even at the soft limit.
+  if (action === 'next' && size >= 1024 * 1024 && body.round === room.rounds.length) {
+    throw new GameError(409, '这局记录已满，可以结束这局，保存记录后再玩一局');
+  }
+  // No asynchronous work between read, transition and commit.
+  const changed = change(room, player, action, body, live.absent(room));
+  if (action === 'join') {
+    live.touch(player);
+    active.set(id, live);
+  }
+  if (changed !== false) commit(id, live, room);
+  return json(res, 200, live.state(room, player, known));
+}
 const server = http.createServer(async (req,res) => {
   try {
-    const path = new URL(req.url, 'http://localhost').pathname;
+    const url = new URL(req.url, 'http://localhost');
+    const path = url.pathname;
     res.setHeader('X-Content-Type-Options','nosniff');
     res.setHeader('Referrer-Policy','no-referrer');
     if (path.startsWith('/api/')) {
+      stats.requests++;
       const player = identity(req,res);
+      if (req.method === 'POST' && (path === '/api/rooms' || path === '/api/rooms/lookup')) {
+        const create = path === '/api/rooms';
+        // A coarser ceiling for shared networks and clients without persistent cookies.
+        limit(path + ':' + req.socket.remoteAddress, create ? 180 : 600);
+        limit(path + ':' + player, create ? 12 : 45);
+      }
       const body = req.method === 'POST' ? await readBody(req) : null;
       if (path === '/api/rooms' && body) {
         const id = randomBytes(12).toString('base64url');
@@ -177,23 +203,7 @@ const server = http.createServer(async (req,res) => {
       const route = /^\/api\/rooms\/([a-zA-Z0-9_-]{16})(?:\/(events|join|start|name|settings|react|leave|submit|next|agree|unvote|again|unready|stop|cancel))?$/.exec(path);
       if (!route) throw new GameError(404,'房间链接无效');
       const [,id,action] = route;
-      const room = getRoom(id);
-      if (req.method === 'GET' && action === 'events') return subscribe(id,player,room,res);
-      if (req.method === 'GET' && !action) return json(res,200,clientState(room,player));
-      if (body && action==='react') return json(res,200,publishReaction(id,room,reaction(room,player,body)));
-      if (body && action && action !== 'events') {
-        // No asynchronous work between load, transition and commit in this single process.
-        change(room, player, action, body);
-        room.version += 1;
-        save.run(JSON.stringify(room),Date.now(),id);
-        const group=listeners.get(id);
-        if(group){
-          for (const stream of group) sendState(stream,room);
-          if(action==='leave'||action==='start')sendPresence(group,room);
-        }
-        return json(res,200,clientState(room,player));
-      }
-      throw new GameError(405,'请求方式有误');
+      return handleRoom(req, res, url, id, action, player, body);
     }
     const page = path === '/' || path === '/games/mind-meld' || /^\/r\/[A-Za-z0-9_-]{16}\/?$/.test(path);
     const versioned = path.startsWith(assetBase + '/');
@@ -204,7 +214,8 @@ const server = http.createServer(async (req,res) => {
     res.writeHead(200,{'Content-Type':mime + (mime.startsWith('text/') ? '; charset=utf-8' : ''), 'Cache-Control':versioned ? 'public, max-age=31536000, immutable' : 'no-store'});
     res.end(req.method === 'HEAD' ? undefined : assets.get(file));
   } catch (err) {
-    if (!(err instanceof GameError)) console.error(err);
+    if (!(err instanceof GameError)) reportError('request_error', err);
+    if (err.retryAfter) res.setHeader('Retry-After', err.retryAfter);
     if (!res.headersSent) json(res,err.status || 500,{error:err.status ? err.message : '暂时无法连接房间，请重试'});
     else res.end();
   }

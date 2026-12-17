@@ -168,34 +168,47 @@ function asDataURL(blob){
     reader.readAsDataURL(blob);
   });
 }
+let closePreview;
 export async function openShare(s){
   const dialog=document.querySelector('#share-dialog'), img=document.querySelector('#poster-image');
   if(dialog.open)return;
+  closePreview?.();
   const actions=document.querySelector('#poster-actions'), nav=document.querySelector('#poster-pages');
   const message=document.querySelector('#poster-status');
   const pages=layout(s);
-  let generation=0, page=0;
+  let generation=0, page=0, objectURL;
+  function release(){
+    img.removeAttribute('src');
+    if(objectURL)URL.revokeObjectURL(objectURL);
+    objectURL=null;
+    actions.replaceChildren();
+    nav.replaceChildren();
+  }
   function button(text,handler,style='secondary'){
     const b=document.createElement('button');b.className=style;b.textContent=text;b.onclick=handler;return b;
   }
   async function render(){
     const pass=++generation;
     const current=()=>dialog.open && pass===generation;
-    img.removeAttribute('src');
+    release();
     message.textContent='';
     actions.textContent='正在生成…';nav.replaceChildren();
     try{
       const blob=await makeImage(pages,page,s);
-      const dataURL=await asDataURL(blob);
+      if(!current())return;
+      // Keep self-contained images for long-press saving on mobile.
+      const mobile=navigator.maxTouchPoints>0 || matchMedia('(pointer:coarse)').matches;
+      if(!mobile)objectURL=URL.createObjectURL(blob);
+      const url=objectURL || await asDataURL(blob);
       if(!current())return;
       img.parentElement.scrollTop=0;
-      img.src=dataURL;
+      img.src=url;
       await img.decode();
       if(!current())return;
       const filename='想到一块了-'+s.history.length+'轮'+(pages.length>1?'-'+(page+1):'')+'.jpg';
       const download=document.createElement('a');
       download.className='primary';download.textContent='保存图片';
-      download.href=dataURL;download.download=filename;
+      download.href=url;download.download=filename;
       actions.replaceChildren(download);
       if(typeof File==='function' && typeof navigator.canShare==='function'){
         const file=new File([blob],filename,{type:blob.type});
@@ -211,9 +224,19 @@ export async function openShare(s){
         prev.disabled=page===0;next.disabled=page===pages.length-1;
         nav.append(prev,document.createTextNode(' '+(page+1)+' / '+pages.length+' '),next);
       }
-    }catch{if(dialog.open && pass===generation)actions.textContent='图片生成失败，请关闭后再试'}
+    }catch{
+      if(current()){
+        release();
+        actions.textContent='图片生成失败，请关闭后再试';
+      }
+    }
   }
-  dialog.addEventListener('close',()=>{generation++;img.removeAttribute('src');actions.replaceChildren();nav.replaceChildren()},{once:true});
+  closePreview=()=>{
+    generation++;
+    release();
+    closePreview=null;
+  };
+  dialog.onclose=()=>{if(!dialog.open)closePreview?.()};
   document.querySelector('#share-close').onclick=()=>dialog.close();
   dialog.showModal();await render();
 }

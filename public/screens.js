@@ -156,7 +156,7 @@ function historyList(s){
 export function rematch(s){
   const n=s.rematchVotes.filter(Boolean).length;
   return `<div class="choices">${s.again?primary('unready','取消等待'):primary('again','再玩一局')}${secondary('share','分享这局')}</div>
-    <p class="status" role="status">${n?`想再玩一局的有 ${n} / ${s.members.length} 人`:''}</p>`;
+    <p class="status" role="status">${n?`想再玩一局的有 ${n} / ${s.members.length} 人，确认有效期 2 分钟`:''}</p>`;
 }
 
 function result(s){

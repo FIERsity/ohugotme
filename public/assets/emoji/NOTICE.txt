@@ -1,6 +1,6 @@
 Animated Noto Emoji by Google
 https://googlefonts.github.io/noto-emoji-files/
-The original animated WebP files are used under CC BY 4.0.
+The animated WebP files are resized to 128 x 128 and recompressed under CC BY 4.0.
 https://creativecommons.org/licenses/by/4.0/
 
 Noto Emoji 2D SVG by Google

@@ -1,7 +1,12 @@
 import {openShare, formatTime} from './share.js';
-import {art, escape, frame, invitePanel, navigation, people, primary, rematch,
-  roundStatus, rules, scene, secondary, settingsForm, voteButton} from './screens.js';
-import {chooseReaction, closeReactions, receiveReaction, transition} from './effects.js';
+import {art, frame, navigation, people, primary, rematch,
+  roundStatus, rules, scene, secondary, voteButton} from './screens.js';
+import {transition} from './effects.js';
+import {chooseReaction, closeReactions, receiveReaction, preloadReactions} from './reactions.js';
+import {api, withCursor} from './api.js';
+import {roomSync} from './sync.js';
+import {rememberRoom, storedName, storeName, draft, lastRoom, livePhases} from './storage.js';
+import {bindForms, roomTool, toolsDialog, toolsContent} from './dialogs.js';
 const app = document.querySelector('#app');
 const feedback = document.querySelector('#message');
 const roomId = location.pathname.match(/^\/r\/([A-Za-z0-9_-]{16})\/?$/)?.[1];
@@ -9,7 +14,7 @@ const endpoint = '/api/rooms/' + roomId;
 document.body.classList.toggle('playing',Boolean(roomId));
 const nav=document.querySelector('#nav');
 const inviteUrl=()=>`${state.inviteOrigin || location.origin}/r/${roomId}`;
-let state, stream, busy = false, noticeTimer, rematchRequest;
+let state, busy = false, noticeTimer, rematchRequest;
 function setBusy(value) {
   busy=value;
   for(const button of document.querySelectorAll('#app button[data-action],#nav button'))button.disabled=value;
@@ -29,10 +34,21 @@ function syncInput() {
   }
 }
 const endDialog = document.querySelector('#end-dialog');
-const livePhases = new Set(['lobby','write','wait','reveal']);
-const lastRoomKey = 'paper.lastRoom';
-let pendingEnd, presenceTimer, retryTimer, offline=[], reconnecting = false;
-let polling=false, pollInFlight=false, pollTimer, inviteName;
+let pendingEnd, offline=[], reconnecting = false;
+let inviteName;
+const read=()=>state;
+const saved=bindForms(endpoint,read,update);
+const sync=roomSync(endpoint,{
+  read,update,expired,reaction:receiveReaction,
+  status(lost,absent){
+    reconnecting=lost;
+    if(absent){
+      offline=absent;
+      if(state)state.offline=absent;
+    }
+    showPresence();
+  }
+});
 function clearNotice(){
   clearTimeout(noticeTimer);
   feedback.textContent='';
@@ -41,31 +57,6 @@ function notice(text) {
   clearNotice();
   feedback.textContent = text;
   noticeTimer = setTimeout(clearNotice,2800);
-}
-async function api(url, body) {
-  const options = body ? {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)} : {};
-  const controller=new AbortController();
-  const timeout=setTimeout(()=>controller.abort(),12000);
-  try{
-    const response=await fetch(url,{...options,signal:controller.signal});
-    const data=await response.json();
-    if(!response.ok)throw Object.assign(new Error(data.error || '连接失败，请重试'),{status:response.status});
-    return data;
-  }finally{clearTimeout(timeout)}
-}
-const toolsDialog=document.querySelector('#room-tools');
-const toolsContent=document.querySelector('#tools-content');
-document.querySelector('#tools-close').onclick=()=>toolsDialog.close();
-function showTools(title,content){
-  document.querySelector('#tools-title').textContent=title;
-  toolsContent.innerHTML=content;
-  toolsDialog.showModal();
-}
-function storedName(){
-  try{return localStorage.getItem('paper.nickname')||''}catch{return ''}
-}
-function storeName(name){
-  try{localStorage.setItem('paper.nickname',name)}catch{}
 }
 function home() {
   app.innerHTML=`<section class="home"><div class="homecopy">
@@ -77,9 +68,9 @@ function home() {
 }
 async function offerResume() {
   try {
-    const id = localStorage.getItem(lastRoomKey);
+    const id = lastRoom();
     if (!/^[A-Za-z0-9_-]{16}$/.test(id || '')) return;
-    const previous = await api('/api/rooms/'+id);
+    const previous = await api('/api/rooms/'+id+'?preview=1');
     const ongoing=livePhases.has(previous.phase);
     if (ongoing || previous.phase==='done' || previous.phase==='stopped') {
       const link = document.createElement('a');
@@ -98,17 +89,6 @@ async function offerResume() {
     }
   } catch { /* The normal entry point remains available when a room expires. */ }
 }
-function rememberRoom(s) {
-  try {
-    if(livePhases.has(s.phase) || s.phase==='done' || s.phase==='stopped') localStorage.setItem(lastRoomKey,roomId);
-    else if(localStorage.getItem(lastRoomKey)===roomId) localStorage.removeItem(lastRoomKey);
-  } catch {}
-}
-function draftKey(s){return 'paper:'+roomId+':'+s.game+':'+s.round}
-function draft(op,s,value) {
-  try { const key=draftKey(s); if(op==='get')return sessionStorage.getItem(key)||''; if(op==='set')sessionStorage.setItem(key,value);else sessionStorage.removeItem(key); } catch {}
-  return '';
-}
 let clockStart;
 function tick(){
   const clock=document.querySelector('#clock');
@@ -121,10 +101,23 @@ function update(s) {
   if(s.offline)offline=s.offline;
   const reactions=s.reactions;
   if(reactions?.length)queueMicrotask(()=>{
-    for(const event of reactions)receiveReaction(event,state,!old || old.game!==s.game);
+    for(const event of reactions)receiveReaction(event,state,!old || old.game!==event.game);
   });
   delete s.reactions;
-  if(old?.version && old.version===s.version){showPresence();return}
+  if(s.unchanged || (old?.version===s.version && old?.seat===s.seat && old?.phase===s.phase)){
+    if(old && s.offline)old.offline=s.offline;
+    showPresence();
+    return;
+  }
+  if(s.historyFrom){
+    // Responses and pushes can arrive in either order. Keep only the shared prefix.
+    if(old?.game!==s.game || old.history.length<s.historyFrom){
+      api(endpoint).then(update).catch(()=>notice('正在重新同步记录…'));
+      return;
+    }
+    s.history=s.history.concat(old.history.slice(-s.historyFrom));
+    delete s.historyFrom;
+  }
   if(old && old.phase!==s.phase)clearNotice();
   if(old?.phase==='invite')inviteName=document.querySelector('#join-name')?.value;
   state=s;
@@ -136,7 +129,7 @@ function update(s) {
   }
   if(toolsDialog.open && (old?.phase!==s.phase || (s.members?.length===4 && toolsContent.querySelector('.invite-line'))))toolsDialog.close();
   if(old?.game && s.game!==old.game && document.querySelector('#share-dialog').open)document.querySelector('#share-dialog').close();
-  rememberRoom(s);
+  rememberRoom(s,roomId);
   if(endDialog.open && !validEnd(s))endDialog.close();
   if(sameScene && s.phase==='write'){
     document.querySelector('#other-ready').innerHTML=people(s);
@@ -157,16 +150,16 @@ function update(s) {
     app.innerHTML=frame(scene(s,inviteName??storedName()),s);
     const input=document.querySelector('#word');
     if(input){
-      input.value=draft('get',s);syncInput();
+      input.value=draft(roomId,'get',s);syncInput();
       input.addEventListener('input',()=>{
         clearNotice();
-        draft('set',s,input.value);
+        draft(roomId,'set',s,input.value);
         syncInput();
         if(document.body.classList.contains('typing'))fitKeyboard();
       });
     }
     if(old?.phase==='write')fitKeyboard();
-    if(old?.phase==='write' && s.phase!=='write')draft('clear',old);
+    if(old?.phase==='write' && s.phase!=='write')draft(roomId,'clear',old);
     const restored = anchor && app.querySelector('[data-round="'+anchor.dataset.round+'"]');
     if(resetScroll)window.scrollTo(0,0);
     else if(restored) window.scrollBy(0,restored.getBoundingClientRect().top-offset);
@@ -176,16 +169,18 @@ function update(s) {
   if(busy)setBusy(true);
   tick();
   showPresence();
-  if((stream && s.seat===undefined) || (polling && !needsPolling(s)))closeStream();
-  connect();
+  if(s.phase==='wait')preloadReactions();
+  sync.connect();
 }
 function showPresence() {
   const el=document.querySelector('#presence');
   if(!el)return;
   const names=offline.filter(i=>i!==state.seat).map(i=>state.members?.[i]?.name).filter(Boolean);
-  const away=names.length && ['write','wait','reveal'].includes(state.phase);
+  const away=names.length && ['write','wait','reveal','done','stopped'].includes(state.phase);
   el.hidden=!reconnecting && !away;
-  el.textContent=reconnecting?'连接中，正在恢复房间…':away?names.join('、')+'暂时离开了，回来后可以继续。':'';
+  const waiting=state.phase==='done' || state.phase==='stopped';
+  const reason=waiting?'暂时离开了，等大家回来再开一局。':'暂时离开了，回来后可以继续。';
+  el.textContent=reconnecting?'连接中，正在恢复房间…':away?names.join('、')+reason:'';
 }
 function validEnd(s) {
   return pendingEnd && livePhases.has(s.phase) && s.game===pendingEnd.game &&
@@ -209,90 +204,12 @@ document.querySelector('#confirm-end').onclick=()=>{
   if(valid)act(action);
 };
 endDialog.addEventListener('close',()=>{if(!endDialog.open)pendingEnd=null});
-function closeStream() {
-  clearTimeout(presenceTimer);
-  clearTimeout(retryTimer);
-  stream?.close();
-  stream=null;
-  polling=false;
-  clearTimeout(pollTimer);
-}
-async function pollRoom() {
-  if(!polling || pollInFlight)return;
-  clearTimeout(pollTimer);
-  pollInFlight=true;
-  try {
-    const latest=await api(endpoint);
-    if(!polling)return;
-    reconnecting=false;
-    update(latest);
-    showPresence();
-  } catch(err) {
-    if(!polling)return;
-    if(err.status===404){expired(err.message);return}
-    reconnecting=true;
-    showPresence();
-  } finally {
-    pollInFlight=false;
-    if(polling)pollTimer=setTimeout(pollRoom,reconnecting || document.hidden || state.seat===undefined ? 3000 : 1500);
-  }
-}
-function needsPolling(s){return s.sync==='poll' || s.phase==='invite' || s.phase==='full'}
-function connect(){
-  if(stream || polling || !state)return;
-  if(needsPolling(state)){
-    polling=true;
-    pollTimer=setTimeout(pollRoom,500);
-    return;
-  }
-  if(state.seat===undefined)return;
-  const source=new EventSource(endpoint+'/events');
-  stream=source;
-  source.addEventListener('reaction',e=>receiveReaction(JSON.parse(e.data),state));
-  source.addEventListener('offline',e=>{
-    clearTimeout(presenceTimer);
-    const absent=JSON.parse(e.data);
-    if(!absent.length){offline=[];showPresence()}
-    else presenceTimer=setTimeout(()=>{offline=absent;showPresence()},3500);
-  });
-  source.onmessage=e=>{
-    reconnecting=false;
-    update(JSON.parse(e.data));
-    showPresence();
-  };
-  source.onerror=()=>{
-    if(stream!==source)return;
-    closeStream();
-    reconnecting=true;
-    showPresence();
-    retryTimer=setTimeout(recoverRoom,2000);
-  };
-  source.addEventListener('expired',()=>expired('房间已过期'));
-}
-async function recoverRoom() {
-  clearTimeout(retryTimer);
-  if(!reconnecting || stream || polling)return;
-  try {
-    const latest=await api(endpoint);
-    update(latest);
-    reconnecting=false;showPresence();connect();
-  } catch(err) {
-    if(err.status===404)expired(err.message);
-    else retryTimer=setTimeout(recoverRoom,3000);
-  }
-}
-function resumeRoom(){
-  if(polling)pollRoom();
-  else recoverRoom();
-}
-window.addEventListener('online',resumeRoom);
-document.addEventListener('visibilitychange',()=>{if(!document.hidden)resumeRoom()});
 function expired(message){
   state={phase:'expired'};
   reconnecting=false;
-  closeStream();
+  sync.stop();
   for(const dialog of document.querySelectorAll('dialog[open]'))dialog.close();
-  rememberRoom(state);
+  rememberRoom(state,roomId);
   clearNotice();
   nav.innerHTML='';
   app.innerHTML=frame('<a class="back" href="/">返回首页</a>',state,message);
@@ -302,15 +219,9 @@ async function act(action,button){
   if(busy)return;
   if(action==='end-dialog'){askEnd();return}
   if(action==='share'){await openShare(state);return}
-  if(action==='credits'){
-    const file=path=>new URL('./assets/'+path,import.meta.url).href;
-    showTools('字体与表情授权',`<div class="credits">
-      <p>界面使用 <a href="${file('FONT-LICENSE.txt')}">资源圆体</a>。</p>
-      <p>静态表情来自 Google <a href="${file('emoji/NOTICE.txt')}">Noto Emoji</a>，采用 <a href="${file('emoji/LICENSE-2.0.txt')}">Apache 2.0</a> 授权。</p>
-      <p>动画使用 Google <a href="https://googlefonts.github.io/noto-emoji-files/">Animated Noto Emoji</a> 原版素材，采用 <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a> 授权。</p></div>`);
-    return;
+  if(['credits','settings','enter-code','rename','invite','copy','copy-code'].includes(action)){
+    return roomTool(action,{read,inviteUrl,notice});
   }
-  if(action==='settings'){showTools('玩法设置',settingsForm(state));return}
   if(action==='react'){
     const {game,round}=state;
     const target=Number(button.dataset.target);
@@ -324,48 +235,6 @@ async function act(action,button){
     });
     return;
   }
-  if(action==='enter-code'){
-    showTools('用房间码加入','<form id="code-form"><label class="field">房间码<input id="code" maxlength="16" autocapitalize="characters" autocomplete="off" required placeholder="输入 8 位房间码"></label><button class="primary">查找房间</button><p class="status" role="status"></p></form>');
-    document.querySelector('#code').focus();return;
-  }
-  if(action==='invite'){
-    if(navigator.share){
-      try{
-        await navigator.share({title:'想到一块了！',text:'朋友邀请你玩《想到一块了！》',url:inviteUrl()});
-        return;
-      }catch(error){if(error.name==='AbortError')return}
-    }
-    if(state.phase==='lobby')showTools('邀请朋友',invitePanel(state)+'<p role="status"></p>');
-    return;
-  }
-  if(action==='rename'){
-    showTools('你的昵称','<form id="name-form"><label class="field">昵称<input id="new-name" maxlength="32" value="'+escape(state.members[state.seat].name)+'"></label><button class="primary">保存昵称</button><p class="status" role="status"></p></form>');
-    document.querySelector('#new-name').select();return;
-  }
-  if(action==='copy'||action==='copy-code'){
-    const panel=toolsDialog.open?toolsContent:app;
-    const value=action==='copy-code'?state.code:inviteUrl();
-    const status=panel===toolsContent?panel.querySelector('[role="status"]'):null;
-    function report(message){
-      if(status?.isConnected && toolsDialog.open)status.textContent=message;
-      else notice(message);
-    }
-    try {await navigator.clipboard.writeText(value);report(action==='copy-code'?'房间码已复制':'邀请链接已复制')}
-    catch {
-      const input=document.createElement('input');
-      input.className='url';
-      input.readOnly=true;
-      input.value=value;
-      input.setAttribute('aria-label',action==='copy-code'?'房间码':'邀请链接');
-      panel.querySelector('.invite-line')?.after(input);
-      input.focus();input.select();
-      let copied=false;try{copied=document.execCommand('copy')}catch{}
-      if(copied)input.remove();
-      else input.addEventListener('blur',()=>input.remove(),{once:true});
-      report(copied?'已复制':'已选中，可以手动复制');
-    }
-    return;
-  }
   setBusy(true);
   let openInput=false;
   try{
@@ -373,7 +242,8 @@ async function act(action,button){
     const body={game:state.game,round:state.round};
     if(action==='join')body.name=document.querySelector('#join-name').value;
     if(action==='submit'){body.word=document.querySelector('#word').value;if(!body.word.trim()){notice('先写下你想到的词');return}}
-    const request=api(endpoint+'/'+action,body);
+    if(action==='start')await saved();
+    const request=api(withCursor(endpoint+'/'+action,state),body);
     if(action==='again' || action==='unready')rematchRequest=request;
     const s=await request;update(s);
     if(action==='leave'){location.assign('/');return}
@@ -405,7 +275,7 @@ document.addEventListener('click',async e=>{
   if(busy)return;
   setBusy(true);
   try {
-    await api(endpoint+'/unready',{game:state.game,round:state.round});
+    await api(withCursor(endpoint+'/unready',state),{game:state.game,round:state.round});
     location.assign('/');
   } catch(err) {
     if(err.status===404){location.assign('/');return}
@@ -441,27 +311,6 @@ app.addEventListener('mousedown',event=>{
 });
 app.addEventListener('focusin',fitKeyboard);
 app.addEventListener('focusout',()=>requestAnimationFrame(fitKeyboard));
-toolsContent.addEventListener('submit',async e=>{
-  e.preventDefault();
-  const form=e.target, button=form.querySelector('button');
-  button.disabled=true;
-  try{
-    if(form.id==='code-form'){
-      const {id}=await api('/api/rooms/lookup',{code:form.querySelector('input').value});
-      if(toolsDialog.open && form.isConnected)location.assign('/r/'+id);
-    }else if(form.id==='settings-form'){
-      const topic=form.querySelector('#topic').value;
-      const noRepeat=form.querySelector('#no-repeat').checked;
-      update(await api(endpoint+'/settings',{game:state.game,topic,noRepeat}));
-      toolsDialog.close();
-    }else{
-      const name=form.querySelector('input').value;
-      const s=await api(endpoint+'/name',{game:state.game,name});
-      storeName(name);update(s);toolsDialog.close();
-    }
-  }catch(err){form.querySelector('.status').textContent=err.status?err.message:'连接失败，请重试'}
-  finally{button.disabled=false}
-});
 window.addEventListener('pageshow',e=>{if(e.persisted)location.reload()});
 window.render_game_to_text=()=>JSON.stringify(state || {phase:roomId?'loading':'home'});
 window.advanceTime=()=>Promise.resolve();

@@ -7,6 +7,7 @@ services:
       - "127.0.0.1:4196:4173"
     environment:
       ROOM_SYNC: ${ROOM_SYNC:-sse}
+      BACKUP_DIR: /app/data/backups
     volumes:
       - rooms:/app/data
     healthcheck:

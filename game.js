@@ -10,7 +10,7 @@ const newRound = count => ({words:filled(count,null), votes:filled(count,false)}
 const revealed = round => round.words.every(word => word !== null);
 function newGame(count) {
   return {game:randomUUID(), positions:filled(count,0), rounds:[newRound(count)], ended:false,
-    startedAt:Date.now(), endedAt:null, stoppedBy:null, again:filled(count,false)};
+    startedAt:Date.now(), endedAt:null, stoppedBy:null, again:filled(count,false), readyUntil:filled(count,0)};
 }
 function finish(room) {
   room.ended=true;
@@ -35,7 +35,23 @@ export function restoreRoom(room) {
   room.names ??= filled(room.players.length,'');
   room.colors ??= room.players.map((_,i)=>i);
   room.rules ??= settings({});
+  room.readyUntil ??= filled(room.players.length,0);
   return room;
+}
+
+// Votes survive a brief reconnect. The final vote still requires an online table.
+export const voteLifetime = 120_000;
+export function expireVotes(room, away, now = Date.now()) {
+  if (!room.ended) return false;
+  let changed = false;
+  for (const [seat, voted] of room.again.entries()) {
+    if (voted && (room.readyUntil[seat] <= now || away.includes(seat))) {
+      room.again[seat] = false;
+      room.readyUntil[seat] = 0;
+      changed = true;
+    }
+  }
+  return changed;
 }
 
 // A reaction can only refer to an already public note in the sender's round.
@@ -49,11 +65,11 @@ export function reaction(room, player, body) {
   if(!validTarget || !emoji.some(item=>item.code===code))throw new GameError(400,'请选择纸条和表情');
   return {game,round,sender,target,code};
 }
-export function change(room, player, action, body) {
+export function change(room, player, action, body, offline = []) {
   const seat=room.players.indexOf(player), count=room.players.length;
   if(room.closed)conflict('这个房间已取消');
   if(action==='join'){
-    if(seat>=0)return;
+    if(seat>=0)return false;
     if(room.ended)conflict('这局已经结束了');
     if(room.started)conflict('这局已经开始了');
     if(count>=4)conflict('四个座位都坐满了');
@@ -67,7 +83,12 @@ export function change(room, player, action, body) {
   if(body.game!==room.game)conflict('房间有新进展，已更新画面');
   if(!room.started){
     switch(action){
-      case 'name': room.names[seat]=nickname(body.name);return;
+      case 'name': {
+        const name=nickname(body.name);
+        if(room.names[seat]===name)return false;
+        room.names[seat]=name;
+        return;
+      }
       case 'leave':
         if(seat===0)conflict('房主可以取消房间');
         for(const list of [room.players,room.names,room.colors])list.splice(seat,1);
@@ -77,7 +98,12 @@ export function change(room, player, action, body) {
       case 'start':
         if(seat!==0)throw new GameError(403,'只有房主可以操作');
         if(action==='cancel'){room.closed=true;return}
-        if(action==='settings'){room.rules=settings(body);return}
+        if(action==='settings'){
+          const rules=settings(body);
+          if(rules.topic===room.rules.topic && rules.noRepeat===room.rules.noRepeat)return false;
+          room.rules=rules;
+          return;
+        }
         if(count<2)conflict('至少需要两个人才能开始');
         Object.assign(room,newGame(count),{started:true});
         return;
@@ -87,12 +113,21 @@ export function change(room, player, action, body) {
   const index=room.positions[seat];
   if(body.round!==index+1)conflict('房间有新进展，已更新画面');
   if((action==='again'||action==='unready') && room.ended){
-    room.again[seat]=action==='again';
-    if(room.again.every(Boolean))Object.assign(room,newGame(count));
+    const expired=expireVotes(room,[]);
+    const ready=action==='again';
+    if(room.again[seat]===ready)return expired;
+    room.again[seat]=ready;
+    room.readyUntil[seat]=ready ? Date.now()+voteLifetime : 0;
+    if(room.again.every(Boolean)){
+      if(offline.length)expireVotes(room,offline);
+      else Object.assign(room,newGame(count));
+    }
     return;
   }
-  if(room.ended)conflict('这一局已经结束了');
   const round=room.rounds[index];
+  // A lost response can be retried after the last submission ended the game.
+  if(action==='submit' && typeof body.word==='string' && round.words[seat]===body.word)return false;
+  if(room.ended)conflict('这一局已经结束了');
   switch(action){
     case 'stop':
       finish(room);room.stoppedBy=seat;
@@ -109,6 +144,7 @@ export function change(room, player, action, body) {
     case 'agree':
     case 'unvote':
       if(!revealed(round)||room.positions.some(p=>p!==index))conflict('已经有人进入下一轮');
+      if(round.votes[seat]===(action==='agree'))return false;
       round.votes[seat]=action==='agree';
       if(round.votes.every(Boolean))finish(room);
       return;
@@ -120,7 +156,7 @@ export function change(room, player, action, body) {
     default: throw new GameError(400,'无法识别这个操作');
   }
 }
-export function view(room,player){
+export function view(room,player,from=0){
   const seat=room.players.indexOf(player);
   if(room.closed)return {phase:'closed',version:room.version};
   if(seat<0){
@@ -133,13 +169,15 @@ export function view(room,player){
   const index=room.positions[seat], round=room.rounds[index];
   const stopped=Number.isInteger(room.stoppedBy), open=revealed(round);
   const phase=stopped?'stopped':room.ended?'done':open?'reveal':round.words[seat]!==null?'wait':'write';
-  const records=room.ended?room.rounds.filter(revealed):room.rounds.slice(0,index);
+  // Only the last round can be incomplete, including when players advance separately.
+  const total=room.ended ? room.rounds.length-Number(!revealed(room.rounds.at(-1))) : index;
+  const records=room.rounds.slice(from,total);
   return {
     ...base,phase,round:index+1,stoppedBy:room.stoppedBy,
     elapsedMs:room.startedAt && (!room.ended || room.endedAt) ? Math.max(0,(room.endedAt ?? Date.now())-room.startedAt) : null,
     words:round.words.map((word,i)=>!stopped && (open||i===seat)?word:null),
     ready:round.words.map(word=>word!==null),positions:room.positions.slice(),
     votes:round.votes.slice(),again:room.again[seat],rematchVotes:room.again.slice(),
-    history:records.map((r,i)=>({round:i+1,words:r.words.slice()})).reverse()
+    history:records.map((r,i)=>({round:from+i+1,words:r.words.slice()})).reverse()
   };
 }

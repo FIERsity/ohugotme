@@ -2,5 +2,7 @@
 !package.json
 !game.js
 !server.js
+!live.js
+!operations.js
 !public/
 !public/**
