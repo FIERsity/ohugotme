@@ -22,10 +22,14 @@ if(location.pathname.startsWith('/r/'))paperGrain();
 let enabled=soundEnabled();
 let audio;
 
-
-function soundPreference(){
+export function soundPreference(){
   soundButton.setAttribute('aria-pressed',String(enabled));
   soundButton.title=enabled?'关闭音效':'开启音效';
+  const audioState=document.querySelector('#audio-state');
+  if(audioState){
+    audioState.textContent=enabled?'开':'关';
+    audioState.closest('button').setAttribute('aria-pressed',String(enabled));
+  }
 }
 function unlock(){
   if(!enabled || !window.AudioContext)return;
@@ -35,13 +39,14 @@ function unlock(){
   }catch{soundButton.hidden=true}
 }
 soundPreference();
-soundButton.onclick=()=>{
+soundButton.onclick=toggleSound;
+export function toggleSound(){
   enabled=!enabled;
   soundPreference();
   storeSound(enabled);
   if(enabled){unlock();chime([660,880])}
   else audio?.suspend().catch(()=>{});
-};
+}
 document.addEventListener('pointerdown',unlock);
 document.addEventListener('keydown',unlock);
 
@@ -61,6 +66,27 @@ function chime(tones){
   });
 }
 
+function tap(pattern){
+  if(!reduced.matches && !document.hidden && navigator.userActivation?.hasBeenActive){
+    try{navigator.vibrate?.(pattern)}catch{}
+  }
+}
+
+function jot(){
+  if(!enabled || audio?.state!=='running' || document.hidden)return;
+  const start=audio.currentTime;
+  const noise=audio.createBuffer(1,Math.round(audio.sampleRate*.13),audio.sampleRate);
+  const data=noise.getChannelData(0);
+  for(let i=0;i<data.length;i++){
+    const t=i/data.length;
+    data[i]=(Math.random()-.5)*Math.sin(t*Math.PI*2)**2*.09;
+  }
+  const stroke=audio.createBufferSource(),filter=audio.createBiquadFilter();
+  stroke.buffer=noise;filter.type='bandpass';
+  filter.frequency.setValueAtTime(1400,start);filter.frequency.linearRampToValueAtTime(4200,start+.12);
+  stroke.connect(filter).connect(audio.destination);stroke.start();
+}
+
 function rustle(){
   if(!enabled || audio?.state!=='running' || document.hidden)return;
   const buffer=audio.createBuffer(1,Math.round(audio.sampleRate*.16),audio.sampleRate);
@@ -76,15 +102,21 @@ function rustle(){
 }
 
 export function transition(old,s,from){
-  if(!old || document.hidden)return;
+  if(document.hidden)return;
   const room=document.querySelector('.room');
+  if(!old){
+    room.classList.add('entering');
+    return;
+  }
   if(s.phase==='lobby' && s.members.length>old.members?.length){
     const seat=room.querySelector(`.seat.${colors[s.members.at(-1).color]}`);
     seat?.classList.add('arrived');
-    chime([660]);
+    chime([554,740]);
+  }
+  if(old.phase==='write' && ['wait','reveal','done'].includes(s.phase)){
+    jot();tap(9);
   }
   if(old.phase==='write' && s.phase==='wait'){
-    rustle();
     const slip=room.querySelector(`[data-seat="${s.seat}"]`);
     if(from && slip && !reduced.matches){
       const to=slip.getBoundingClientRect();
@@ -124,6 +156,7 @@ export function transition(old,s,from){
   setTimeout(()=>{
     if(!cards.isConnected)return;
     room.classList.remove('dealing');
+    if(flip)tap(13);
     rustle();
     if(!win){
       cards.inert=false;
@@ -148,6 +181,7 @@ export function transition(old,s,from){
       room.querySelector('.result').classList.remove('gathering');
       room.querySelector('.stack').classList.add('arrived');
       controls.inert=false;
+      tap([12,45,18]);
       chime([523,659,784,1046]);
     },380);
   },flip?1250:460);

@@ -55,18 +55,26 @@ async function play(image,item){
 function positionMenu(){
   if(!menu.open || !anchor?.isConnected)return;
   const rect=anchor.getBoundingClientRect();
+  const viewport=window.visualViewport;
+  const x=viewport?.offsetLeft??0, y=viewport?.offsetTop??0;
+  const width=viewport?.width??innerWidth, height=viewport?.height??innerHeight;
+  menu.style.maxWidth=Math.max(0,width-16)+'px';
+  grid.style.maxHeight=Math.max(0,height-16)+'px';
   const center=rect.left+rect.width/2;
-  const desired=(innerWidth<500?innerWidth/2:center)-menu.offsetWidth/2;
-  const left=Math.max(8,Math.min(desired,innerWidth-menu.offsetWidth-8));
-  const above=rect.top>menu.offsetHeight+22;
+  const desired=(width<500?x+width/2:center)-menu.offsetWidth/2;
+  const left=Math.max(x+8,Math.min(desired,x+width-menu.offsetWidth-8));
+  const before=rect.top-y, after=y+height-rect.bottom;
+  const above=before>=menu.offsetHeight+22 || before>after;
   const top=above?rect.top-menu.offsetHeight-14:rect.bottom+14;
   menu.classList.toggle('above',above);
   menu.style.setProperty('--pointer',Math.min(menu.offsetWidth-28,Math.max(28,center-left))+'px');
   menu.style.left=left+'px';
-  menu.style.top=Math.max(8,Math.min(top,innerHeight-menu.offsetHeight-8))+'px';
+  menu.style.top=Math.max(y+8,Math.min(top,y+height-menu.offsetHeight-8))+'px';
 }
 window.addEventListener('resize',positionMenu);
 window.addEventListener('scroll',positionMenu,{passive:true});
+window.visualViewport?.addEventListener('resize',positionMenu);
+window.visualViewport?.addEventListener('scroll',positionMenu);
 menu.addEventListener('click',event=>{if(event.target===menu)menu.close()});
 menu.addEventListener('close',()=>{
   if(menu.open)return;
@@ -95,6 +103,7 @@ export function chooseReaction(button,callback){
       grid.append(choice);
     }
   }
+  anchor?.removeAttribute('aria-expanded');
   send=callback;
   anchor=button;
   anchor.setAttribute('aria-expanded','true');

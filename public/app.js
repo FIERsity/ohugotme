@@ -1,7 +1,8 @@
 import {openShare, formatTime} from './share.js';
-import {art, frame, navigation, people, primary, rematch,
-  roundStatus, rules, scene, secondary, voteButton} from './screens.js';
-import {transition} from './effects.js';
+import {cover, titleArt, writeCover, icon} from './art.js';
+import {frame, navigation, people, primary, rematch,
+  roundStatus, scene, secondary, voteButton} from './screens.js';
+import {transition, toggleSound} from './effects.js';
 import {chooseReaction, closeReactions, receiveReaction, preloadReactions} from './reactions.js';
 import {api, withCursor} from './api.js';
 import {roomSync} from './sync.js';
@@ -59,11 +60,14 @@ function notice(text) {
   noticeTimer = setTimeout(clearNotice,2800);
 }
 function home() {
-  app.innerHTML=`<section class="home"><div class="homecopy">
-    <h1>想到一块了！</h1>
-    <p class="about"><span>2–4 人一起玩，各自写下一个词。</span><span>看看第几轮能想到一块！</span></p>
-    <div class="home-actions">${primary('create','和朋友玩')}${secondary('enter-code','输入房间码')}</div>
-    </div>${art}</section>${rules()}`;
+  nav.innerHTML=`<button class="room-action help" data-action="rules" aria-haspopup="dialog">${icon('help')}怎么玩</button>`;
+  app.innerHTML=`<section class="home">
+    <h1><span class="sr-only">想到一块了！</span>${titleArt}</h1>
+    <p class="about">2–4 人一起玩，各自写下一个词。<br>看看第几轮能想到一块！</p>
+    ${cover()}
+    <div class="home-actions">${primary('create',icon('plus')+'和朋友玩')}${secondary('enter-code',icon('code')+'输入房间码')}</div>
+  </section>`;
+  writeCover();
   offerResume();
 }
 async function offerResume() {
@@ -136,7 +140,18 @@ function update(s) {
     document.querySelector('#round-status').textContent=roundStatus(s);
   }else if(sameScene && s.phase==='reveal'){
     document.querySelector('#round-status').textContent=roundStatus(s);
-    document.querySelector('.reveal-actions .secondary').outerHTML=voteButton(s);
+    const vote=app.querySelector('.reveal-actions .secondary');
+    const focused=vote===document.activeElement;
+    vote.outerHTML=voteButton(s);
+    if(focused){
+      const nextFocus=app.querySelector('.reveal-actions .secondary:enabled') || app.querySelector('.reveal-actions .primary');
+      nextFocus.focus({preventScroll:true});
+    }
+    for(const card of app.querySelectorAll('.slip')){
+      card.querySelector('.voted').hidden=!s.votes[Number(card.dataset.seat)];
+    }
+    const hint=app.querySelector('.vote-help');
+    if(hint)hint.hidden=s.positions.some(p=>p>=s.round);
   }else if(sameScene && ['done','stopped'].includes(s.phase)){
     document.querySelector('.rematch').innerHTML=rematch(s);
   }else if(!sameScene || !['invite','full'].includes(s.phase)){
@@ -165,6 +180,7 @@ function update(s) {
     else if(restored) window.scrollBy(0,restored.getBoundingClientRect().top-offset);
     else if(old?.round===s.round && y>0)window.scrollTo(0,y);
     transition(old,s,from);
+    showReturn();
   }
   if(busy)setBusy(true);
   tick();
@@ -172,11 +188,20 @@ function update(s) {
   if(s.phase==='wait')preloadReactions();
   sync.connect();
 }
+function showReturn(){
+  const back=app.querySelector('.to-top');
+  if(back)back.hidden=window.scrollY<Math.min(300,window.innerHeight*.42);
+}
+window.addEventListener('scroll',showReturn,{passive:true});
 function showPresence() {
   const el=document.querySelector('#presence');
   if(!el)return;
+  const awayColors=new Set(offline.map(i=>state.members?.[i]?.color));
+  for(const pet of app.querySelectorAll('.seats .pet,.people .pet,.notes .pet')){
+    pet.classList.toggle('away',awayColors.has(Number(pet.dataset.pet)));
+  }
   const names=offline.filter(i=>i!==state.seat).map(i=>state.members?.[i]?.name).filter(Boolean);
-  const away=names.length && ['write','wait','reveal','done','stopped'].includes(state.phase);
+  const away=names.length && ['lobby','write','wait','reveal','done','stopped'].includes(state.phase);
   el.hidden=!reconnecting && !away;
   const waiting=state.phase==='done' || state.phase==='stopped';
   const reason=waiting?'暂时离开了，等大家回来再开一局。':'暂时离开了，回来后可以继续。';
@@ -217,10 +242,17 @@ function expired(message){
 }
 async function act(action,button){
   if(busy)return;
-  if(action==='end-dialog'){askEnd();return}
+  if(action==='to-top'){
+    const target=app.querySelector('h1');
+    if(target){target.tabIndex=-1;target.focus({preventScroll:true})}
+    window.scrollTo({top:0,behavior:matchMedia('(prefers-reduced-motion:reduce)').matches?'instant':'smooth'});
+    return;
+  }
+  if(action==='audio'){toggleSound();return}
+  if(action==='end-dialog'){toolsDialog.close();askEnd();return}
   if(action==='share'){await openShare(state);return}
-  if(['credits','settings','enter-code','rename','invite','copy','copy-code'].includes(action)){
-    return roomTool(action,{read,inviteUrl,notice});
+  if(['rules','menu','credits','settings','enter-code','rename','invite','copy','copy-code'].includes(action)){
+    return roomTool(action,{read,inviteUrl,notice,button});
   }
   if(action==='react'){
     const {game,round}=state;
@@ -238,7 +270,10 @@ async function act(action,button){
   setBusy(true);
   let openInput=false;
   try{
-    if(action==='create'){const {id}=await api('/api/rooms',{name:storedName()});location.assign('/r/'+id);return}
+    if(action==='create'){
+      const {id}=await api('/api/rooms',{name:storedName()});
+      location.assign('/r/'+id);return;
+    }
     const body={game:state.game,round:state.round};
     if(action==='join')body.name=document.querySelector('#join-name').value;
     if(action==='submit'){body.word=document.querySelector('#word').value;if(!body.word.trim()){notice('先写下你想到的词');return}}

@@ -1,6 +1,7 @@
 import {api} from './api.js';
-import {escape, invitePanel, settingsForm} from './screens.js';
+import {escape, invitePanel, settingsForm, rules, roomMenu} from './screens.js';
 import {storeName} from './storage.js';
+import {soundPreference} from './effects.js';
 
 export const toolsDialog=document.querySelector('#room-tools');
 export const toolsContent=document.querySelector('#tools-content');
@@ -8,11 +9,18 @@ document.querySelector('#tools-close').onclick=()=>toolsDialog.close();
 function showTools(title,content){
   document.querySelector('#tools-title').textContent=title;
   toolsContent.innerHTML=content;
-  toolsDialog.showModal();
+  if(!toolsDialog.open)toolsDialog.showModal();
+  else document.querySelector('#tools-title').focus();
 }
 
-export async function roomTool(action, {read, inviteUrl, notice}){
+export async function roomTool(action, {read, inviteUrl, notice, button}){
   const state=read();
+  if(action==='rules'){showTools('怎么玩',rules());return true}
+  if(action==='menu'){
+    showTools('房间菜单',roomMenu(state));
+    soundPreference();
+    return true;
+  }
   if(action==='credits'){
     const file=path=>new URL('./assets/'+path,import.meta.url).href;
     showTools('字体与表情授权',`<div class="credits">
@@ -33,7 +41,7 @@ export async function roomTool(action, {read, inviteUrl, notice}){
         return true;
       }catch(error){if(error.name==='AbortError')return true}
     }
-    if(read() === state && state.phase==='lobby' && !toolsDialog.open)showTools('邀请朋友',invitePanel(state)+'<p role="status"></p>');
+    if(read() === state && state.phase==='lobby' && !toolsDialog.open)showTools('邀请朋友',invitePanel(state,true)+'<p role="status"></p>');
     return true;
   }
   if(action==='rename'){
@@ -46,7 +54,20 @@ export async function roomTool(action, {read, inviteUrl, notice}){
     const value=action==='copy-code'?state.code:inviteUrl();
     const status=panel===toolsContent?panel.querySelector('[role="status"]'):null;
     function report(message){
-      if(status?.isConnected && toolsDialog.open)status.textContent=message;
+      if(message.endsWith('已复制') && button?.isConnected){
+        const text=button.querySelector('span')||button;
+        const original=text.dataset.original??text.textContent;
+        text.dataset.original=original;
+        text.textContent='已复制 ✓';
+        button.classList.add('copied');
+        document.querySelector('#announcer').textContent=message;
+        clearTimeout(button.restoreTimer);
+        button.restoreTimer=setTimeout(()=>{
+          text.textContent=original;
+          button.classList.remove('copied');
+          delete text.dataset.original;
+        },1800);
+      }else if(status?.isConnected && toolsDialog.open)status.textContent=message;
       else notice(message);
     }
     try {await navigator.clipboard.writeText(value);report(action==='copy-code'?'房间码已复制':'邀请链接已复制')}

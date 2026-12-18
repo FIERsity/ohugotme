@@ -1,3 +1,9 @@
+import {animal} from './art.js';
+
+export function matched(words,i){
+  return words[i]!=null && words.some((word,j)=>j!==i && word?.trim()===words[i].trim());
+}
+
 // The poster uses the same revealed records as the results page.
 export function seatOrder(members){
   return members.map((_,i)=>i).sort((a,b)=>members[a].color-members[b].color);
@@ -14,14 +20,24 @@ export function resultText(s){
     return {title:s.members[s.stoppedBy].name+'结束了这局',detail:'共揭晓了 '+s.history.length+' 轮纸条'};
   }
   const final=s.history[0], words=[...new Set(final.words.map(word=>word.trim()))];
-  const title='经过 '+final.round+' 轮，我们想到一块了！';
+  const agreed=words.length>1;
+  const title=agreed?'虽然写得不一样，但我们想到一块了！':'经过 '+final.round+' 轮，我们想到一块了！';
   const answer=words.join('、');
   const detail=words.length===1?`想到的是「${answer}」`:`大家认同的词：${answer}`;
-  return {title,answer,detail};
+  return {title,answer,detail,agreed};
 }
 
 const papers=['#ffedb8','#dcecf4','#e1eed9','#f6dfe3'];
-const palette=['#ba882d','#5c8eaa','#689064','#ba7283'];
+const portraits=new Map();
+function portrait(color, happy=false) {
+  const key=color+'-'+happy;
+  if(!portraits.has(key)){
+    const img=new Image();
+    img.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(animal(color,happy?'happy':'idle',happy));
+    portraits.set(key,img.decode().then(()=>img));
+  }
+  return portraits.get(key);
+}
 const width=720, margin=44, maxHeight=8192;
 const font='system-ui, "PingFang SC", "Microsoft YaHei", sans-serif';
 const segmenter=typeof Intl.Segmenter==='function'?new Intl.Segmenter(undefined,{granularity:'grapheme'}):null;
@@ -65,7 +81,8 @@ function layout(s){
     const title=`第 ${round.round} 轮${last?'  ·  最后一轮':''}`;
     const cards=order.map(i=>({
       color:s.members[i].color,
-      names:wrap(measure,s.members[i].name,21,cardWidth-65),
+      echo:matched(round.words,i),
+      names:wrap(measure,s.members[i].name,21,cardWidth-83),
       words:wrap(measure,round.words[i],33,cardWidth-42)
     }));
     for(let i=0;i<cards.length;i+=2){
@@ -90,13 +107,15 @@ function layout(s){
   const answerLines=wrap(measure,answer,43,width-2*margin-110);
   for(let i=0;i<answerLines.length;i+=112){
     const lines=answerLines.slice(i,i+112);
-    place({titleLines,lines,height:132+titleLines.length*48+lines.length*62});
+    place({titleLines,lines,height:208+titleLines.length*48+lines.length*62});
   }
   return pages;
 }
 
 async function makeImage(pages,index,s){
   const page=pages[index];
+  const avatars=await Promise.all(papers.map((_,color)=>portrait(color)));
+  const happy=await Promise.all(papers.map((_,color)=>portrait(color,true)));
   const canvas=document.createElement('canvas');
   canvas.width=width;
   canvas.height=Math.min(maxHeight,Math.ceil(page.y+66));
@@ -114,31 +133,52 @@ async function makeImage(pages,index,s){
     else g.rect(x,y,w,h);
     g.fill();
   }
-  const brand=document.querySelector('.brand img');
+  const brand=document.querySelector('.brand .wordmark');
   if(brand?.naturalWidth)g.drawImage(brand,margin-6,28,260,70);
   else text('想到一块了！',margin,62,36,'#874f39','left',600);
-  const elapsed=s.elapsedMs==null?'':`  ·  ${formatTime(s.elapsedMs)}`;
+  const elapsed=`  ·  ${s.history.length} 轮`+(s.elapsedMs==null?'':`  ·  ${formatTime(s.elapsedMs)}`);
   text(s.members.length+' 人'+elapsed,width-margin,63,22,'#766654','right');
   g.fillStyle='#e9dece';g.fillRect(margin,113,width-2*margin,2);
   for(const block of page.blocks){
     if(block.cells){
-      if(block.heading)text(block.heading,margin,block.y+21,24,'#805139');
+      if(block.heading){
+        if(block.heading.includes('最后一轮'))sheet(margin-4,block.y+9,253,26,'#f8e5ac');
+        text(block.heading,margin,block.y+21,24,'#805139');
+      }
       const y=block.y+(block.heading?54:0);
       const h=block.y+block.height-y-16;
       for(const [j,card] of block.cells.entries()){
         const x=block.cells.length===1?(width-cardWidth)/2:margin+j*(cardWidth+16);
         sheet(x,y,cardWidth,h,papers[card.color]);
-        g.fillStyle=palette[card.color];g.beginPath();g.arc(x+25,y+30,6,0,Math.PI*2);g.fill();
-        card.names.forEach((name,k)=>text(name,x+42,y+30+k*30,21,'#625245'));
+        g.drawImage(avatars[card.color],x+12,y+8,43,43);
+        g.beginPath();g.moveTo(x+cardWidth-27,y+h);g.lineTo(x+cardWidth,y+h-27);
+        g.quadraticCurveTo(x+cardWidth-32,y+h-33,x+cardWidth-27,y+h);
+        g.fillStyle='#90663925';g.fill();
+        card.names.forEach((name,k)=>text(name,x+61,y+30+k*30,21,'#625245'));
         const mid=y+(h+block.nameHeight)/2;
-        card.words.forEach((word,k)=>text(word,x+cardWidth/2,mid+(k-(card.words.length-1)/2)*46,33,'#45382c','center'));
+        card.words.forEach((word,k)=>{
+          const cx=x+cardWidth/2, cy=mid+(k-(card.words.length-1)/2)*46;
+          text(word,cx,cy,33,'#45382c','center');
+          if(card.echo && word){
+            const half=g.measureText(word).width/2+4;
+            g.beginPath();g.moveTo(cx-half,cy+20);
+            g.quadraticCurveTo(cx,cy+15,cx+half,cy+19);
+            g.strokeStyle='#b17b4f';g.lineWidth=3;g.stroke();
+          }
+        });
       }
     }else{
       const center=width/2;
       block.titleLines.forEach((line,k)=>text(line,center,block.y+34+k*48,32,'#884e35','center',600));
-      const y=block.y+block.titleLines.length*48+46;
+      const y=block.y+block.titleLines.length*48+122;
       const h=block.lines.length*62+61;
       const order=seatOrder(s.members).reverse();
+      if(s.phase==='done'){
+        seatOrder(s.members).forEach((seat,i)=>{
+          const x=center+(i-(order.length-1)/2)*78;
+          g.drawImage(happy[s.members[seat].color],x-44,y-80,88,88);
+        });
+      }
       for(const [i,seat] of order.entries()){
         const layer=order.length-i-1;
         g.save();g.translate(center,y+h/2);

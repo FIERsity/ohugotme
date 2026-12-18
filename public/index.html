@@ -7,14 +7,14 @@
 <link rel="stylesheet" href="__ASSET_BASE__/style.css"><script type="module" src="__ASSET_BASE__/app.js"></script>
 </head><body>
 <header class="site">
-  <a href="/" class="brand"><img src="__ASSET_BASE__/assets/brand.png" width="156" height="42" alt="想到一块了！"></a>
-  <span class="domain">red-pandas.com</span>
+  <a href="/" class="brand" aria-label="想到一块了！首页"><img class="wordmark" src="__ASSET_BASE__/assets/brand.png" width="156" height="42" alt="想到一块了！"><img class="logomark" src="__ASSET_BASE__/assets/icon.png" width="44" height="44" alt=""></a>
+
   <div class="room-tools">
     <button id="sound" type="button" aria-label="音效" aria-pressed="true"><span class="speaker" aria-hidden="true"></span></button>
     <span id="nav"></span>
   </div>
 </header>
-<main id="app"><p class="loading">正在打开…</p></main>
+<main id="app"><p class="loading" role="status"><svg width="64" height="45" viewBox="0 0 64 45" fill="none" stroke="#775438" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 37q6-5 12 0t12 0t12 0"/><g><path d="M19 37l3-9L44 6q5-3 7 6L29 34Z" fill="#f8d27d"/><path d="m23 28 6 6m11-23 6 6"/></g></svg><span class="sr-only">正在打开…</span></p></main>
 <dialog id="reaction-menu" aria-label="选择一个表情"><div class="reaction-grid" tabindex="-1" autofocus></div></dialog>
 <div id="announcer" role="status" class="sr-only"></div>
 <dialog id="end-dialog" aria-labelledby="end-title" aria-describedby="end-detail">
@@ -22,7 +22,7 @@
   <div class="choices"><button class="secondary" id="dismiss" autofocus>继续玩</button><button class="primary" id="confirm-end"></button></div>
 </dialog>
 <dialog id="room-tools" aria-labelledby="tools-title">
-  <h2 id="tools-title"></h2><div id="tools-content"></div>
+  <h2 id="tools-title" tabindex="-1" autofocus></h2><div id="tools-content"></div>
   <button class="quiet" id="tools-close">关闭</button>
 </dialog>
 <dialog id="share-dialog" aria-labelledby="share-title">

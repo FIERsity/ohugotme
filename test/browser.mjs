@@ -42,6 +42,8 @@ async function table(t, engine, count, mode) {
   await a.goto(origin);
   await action(a, 'create');
   await phase(a, 'lobby');
+  assert.equal(await a.locator('.seat.vacant').count(),3);
+  assert(await a.locator('.lobby-actions [data-action=invite]').isVisible());
   for (const [i, guest] of players.slice(1).entries()) {
     if (i === 0) {
       await guest.goto(origin);
@@ -54,6 +56,9 @@ async function table(t, engine, count, mode) {
     await phase(guest, 'lobby');
   }
   await a.locator('.seat.paper').nth(count - 1).waitFor();
+  assert(await a.locator('.lobby-actions [data-action=start]').isVisible());
+  assert.deepEqual(await a.locator('.seat .pet').evaluateAll(pets => pets.map(p => Number(p.dataset.pet))),
+    Array.from({length:count},(_,i) => i));
   if (worker) {
     const expected = mode === 'fallback' ? count - 1 : count;
     for (let i=0; i<120 && connected.size < expected; i++) await a.waitForTimeout(100);
@@ -124,6 +129,54 @@ for (const [engine, mode, count] of [[chromium,worker?'ws':'sse',4], [webkit,wor
     assert.equal((await read(a)).history.length, 0);
   });
 }
+
+test('三人对局的菜单、回看、投票与撤回，减少动态时也能完整结算', {timeout:60000}, async t => {
+  const players = await table(t, chromium, 3, 'sse');
+  const [a,b,c] = players;
+  const everyone = name => Promise.all(players.map(p => phase(p,name)));
+  await b.emulateMedia({reducedMotion:'reduce'});
+  await b.setViewportSize({width:320,height:540});
+  await action(a,'start');
+  await everyone('write');
+  await action(a,'menu');
+  assert.match(await a.locator('.room-menu').innerText(),/自由联想/);
+  await action(a,'audio');
+  for (const selector of ['#sound','[data-action=audio]']) {
+    assert.equal(await a.locator(selector).getAttribute('aria-pressed'),'false');
+  }
+  await action(a,'end-dialog');
+  await a.locator('#dismiss').click();
+  await submit(a,'下雨天\n'.repeat(22));
+  await b.locator('.people .pet.happy').waitFor();
+  await Promise.all([submit(b,'晴天'),submit(c,'晴天')]);
+  await everyone('reveal');
+  assert.equal(await b.locator('.note .mark').count(),2);
+  assert(await b.locator('.vote-help').isVisible());
+  await action(b,'next');
+  await phase(b,'write');
+  await a.locator('.vote-help').waitFor({state:'hidden'});
+  assert(await a.locator('.reveal-actions .secondary').isDisabled());
+  await b.evaluate(() => scrollTo(0,document.body.scrollHeight));
+  await action(b,'to-top');
+  await b.waitForFunction(() => scrollY===0);
+  await Promise.all([action(a,'next'),action(c,'next')]);
+  await everyone('write');
+  await Promise.all([submit(a,'桔子'),submit(b,'橘子'),submit(c,'橘子')]);
+  await everyone('reveal');
+  await action(a,'agree');
+  const mark = b.locator('[data-seat="0"] .voted');
+  await mark.waitFor();
+  assert.equal(await b.locator('[data-action=agree]').innerText(),'我也觉得！');
+  await action(a,'unvote');
+  await mark.waitFor({state:'hidden'});
+  await Promise.all(players.map(p=>action(p,'agree')));
+  await everyone('done');
+  await a.locator('.answer .word').waitFor();
+  assert.equal(await b.locator('.answer .word').innerText(),'桔子、橘子');
+  assert.equal(await b.locator('.winners .pet.happy').count(),3);
+  assert.equal(await b.locator('.past .last[data-round="2"]').count(),1);
+  assert(await b.evaluate(() => document.documentElement.scrollWidth===innerWidth));
+});
 
 test('慢网返回时保留新弹窗和输入，离线玩家不能触发重开', {timeout:60000}, async t => {
   const [a,b] = await table(t, chromium, 2, 'sse');
