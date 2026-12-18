@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128"
+     fill="none" stroke="#563f30" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round">
+  <title>想到一块了！</title>
+  <g transform="rotate(-12 41 63)">
+    <rect x="10" y="24" width="71" height="74" rx="15" fill="#ffdf78"/>
+    <path d="M24 54v4m21-4v4m-16 9q5 6 11 0" stroke-width="5"/>
+  </g>
+  <g transform="rotate(10 86 79)">
+    <path fill="#a8dcf6" d="M65 46H105Q120 46 120 61V96L101 115H65Q50 115 50 100V61Q50 46 65 46Z"/>
+    <path fill="#78b8df" d="M101 115V103Q101 96 108 96H120Z"/>
+    <path d="M72 74v4m26-4v4M79 87q6 6 12 0" stroke-width="5"/>
+  </g>
+  <path stroke="#de7962" fill="#ffa79a" stroke-width="4" d="M95 15C84 2 66 19 94 34C121 20 108 3 95 15Z"/>
+</svg>

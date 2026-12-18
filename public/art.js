@@ -52,23 +52,8 @@ export const icons = {
 };
 export const icon = name=>`<svg class="glyph" viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${icons[name]}"/></svg>`;
 
-// Lettered as strokes so the title keeps its shape without a display font.
-export const titleArt=`<svg class="lettering" viewBox="0 0 531 123" fill="none" stroke="#53392a" stroke-width="9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-  <path d="M211 105Q306 91 396 101Q307 99 253 112" stroke="#f6cd6c" stroke-width="9" opacity=".85"/>
-  <g transform="translate(5 10) rotate(-5 45 45)">
-    <path d="M7 19L42 18M26 5L25 51M22 22Q18 35 4 43M28 27L42 38M54 50L53 9Q68 7 87 8L85 50M55 22L83 21M55 36L83 35M55 49L84 48"/>
-    <path d="M15 65Q12 77 5 81M33 62Q28 88 48 87Q69 88 69 76M49 60L57 68M78 61L89 76"/>
-  </g>
-  <g transform="translate(110 9) rotate(3 43 46)">
-    <path d="M5 14L54 10M27 14Q18 33 7 41Q29 39 48 35M42 25L55 41M9 58L52 55M32 45L31 78M4 84Q30 81 55 74M68 20L67 60M88 4L88 76Q89 94 71 85"/>
-  </g>
-  <path d="M220 58Q253 52 295 53" stroke-width="12"/>
-  <g transform="translate(310 8) rotate(-3 44 45)">
-    <path d="M5 36L32 33M19 13L17 70M4 77L32 66M43 26L79 24L78 49M36 51L91 49M60 5Q62 40 56 56Q49 78 32 88M62 55Q71 78 90 85"/>
-  </g>
-  <path d="M420 28Q448 23 480 23Q465 43 449 50Q461 78 455 92Q451 101 435 94" stroke-width="10"/>
-  <path d="M518 23L510 67" stroke="#b45838" stroke-width="13"/><circle cx="506" cy="89" r="7.5" fill="#b45838" stroke="none"/>
-</svg>`;
+const titleURL = new URL('./assets/title.svg', import.meta.url).href;
+export const titleArt = `<img class="lettering" width="666" height="152" src="${titleURL}" alt="">`;
 
 // Keep paws separate so the animals can hold the notes from behind.
 function pawsFor(color) {

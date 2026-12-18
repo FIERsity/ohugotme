@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="666" height="152" viewBox="0 0 666 152"
+     fill="none" stroke="#563f30" stroke-linecap="round" stroke-linejoin="round">
+  <title>想到一块了！</title>
+  <g stroke-width="13.5">
+    <!-- 想 -->
+    <g transform="translate(10 25) rotate(-5 50 50)">
+      <path d="M7 20Q26 18 46 19M28 4L27 55M24 22Q20 35 4 44M30 27L44 39"/>
+      <path stroke-width="11.5" d="M61 54L60 13Q60 7 66 7L89 7Q96 7 96 13L95 54ZM62 23L94 22M62 39L94 38"/>
+      <path d="M13 74L5 90M34 71Q32 96 51 96L64 96Q74 96 75 87M54 68L61 76M87 70L97 83"/>
+    </g>
+    <!-- 到 -->
+    <g transform="translate(133 24) rotate(3 50 50)">
+      <path d="M4 11Q27 9 51 10M25 13Q20 26 6 40Q5 42 10 42L48 38M41 29L53 44M9 65L49 62M30 48L30 87M4 92Q24 90 51 83M69 23L68 67M92 5L93 84Q93 102 74 94"/>
+    </g>
+    <!-- 一、块 -->
+    <g transform="translate(310 79) rotate(-7)" stroke-width="5.5">
+      <path d="M-35-54H35Q54-54 54-35V27L27 54H-35Q-54 54-54 35V-35Q-54-54-35-54Z" fill="#ffea9b"/>
+      <path d="M27 54V38Q27 27 38 27H54Z" fill="#ffca59"/>
+      <path d="M-30 1Q-5-2 30 0" stroke-width="15"/>
+    </g>
+    <g transform="translate(438 77) rotate(6)" stroke-width="5.5">
+      <path d="M-35-54H35Q54-54 54-35V27L27 54H-35Q-54 54-54 35V-35Q-54-54-35-54Z" fill="#c6e8fa"/>
+      <path d="M27 54V38Q27 27 38 27H54Z" fill="#83c3e6"/>
+      <path stroke-width="10" d="M-37-12L-15-13M-26-28V17M-37 23L-15 15M-7-20L19-21Q24-21 24-16V-2M-10 1L33 0M6-34Q9 19-15 33M7 3Q13 18 26 23"/>
+    </g>
+    <!-- 了！ -->
+    <g transform="translate(518 24) rotate(-4 50 50)">
+      <path stroke-width="16" d="M3 17Q39 13 76 14C68 26 57 36 43 43Q53 77 42 89Q36 95 19 89"/>
+    </g>
+    <g transform="translate(637 74) rotate(11)" stroke-width="5">
+      <path fill="#ff9970" d="M-9 4L-13-32Q-14-46 0-46T13-32L9 4Q8 12 0 12T-9 4Z"/>
+      <path fill="#ffa79a" d="M0 26C-13 13-27 32 0 47C27 32 13 13 0 26Z"/>
+    </g>
+  </g>
+</svg>

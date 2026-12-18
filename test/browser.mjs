@@ -40,8 +40,15 @@ async function table(t, engine, count, mode) {
     else await b.route('**/events?*', route => route.abort());
   }
   await a.goto(origin);
+  const title = await a.locator('.home .lettering').evaluate(async img => {
+    await img.decode();
+    return img.src;
+  });
   await action(a, 'create');
   await phase(a, 'lobby');
+  const wordmark = a.locator('.brand .wordmark');
+  assert(await wordmark.isVisible());
+  assert.equal(await wordmark.evaluate(img => img.src), title);
   assert.equal(await a.locator('.seat.vacant').count(),3);
   assert(await a.locator('.lobby-actions [data-action=invite]').isVisible());
   for (const [i, guest] of players.slice(1).entries()) {

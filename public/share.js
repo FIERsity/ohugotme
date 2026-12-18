@@ -134,7 +134,7 @@ async function makeImage(pages,index,s){
     g.fill();
   }
   const brand=document.querySelector('.brand .wordmark');
-  if(brand?.naturalWidth)g.drawImage(brand,margin-6,28,260,70);
+  if(brand?.naturalWidth)g.drawImage(brand,margin,33,263,60);
   else text('想到一块了！',margin,62,36,'#874f39','left',600);
   const elapsed=`  ·  ${s.history.length} 轮`+(s.elapsedMs==null?'':`  ·  ${formatTime(s.elapsedMs)}`);
   text(s.members.length+' 人'+elapsed,width-margin,63,22,'#766654','right');
