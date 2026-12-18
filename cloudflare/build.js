@@ -7,7 +7,7 @@ import {emoji} from '../public/emoji.js';
 const files = [
   'index.html','app.js','art.js','share.js','screens.js','api.js','storage.js','sync.js','dialogs.js',
   'reactions.js','effects.js','emoji.js','style.css','assets/soft-ui.woff2','assets/FONT-LICENSE.txt',
-  'assets/icon.png','assets/brand.png','assets/writing-notes.webp','assets/emoji/LICENSE-2.0.txt',
+  'assets/icon.png','assets/brand.png','assets/emoji/LICENSE-2.0.txt',
   'assets/emoji/NOTICE.txt',
   ...emoji.flatMap(({code}) => ['svg','webp'].map(ext => 'assets/emoji/'+code+'.'+ext))
 ];

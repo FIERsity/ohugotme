@@ -31,8 +31,7 @@ export function animal(color, mood='idle', paws=false) {
     ${animals[color]}
     <g stroke="none" fill="#f18073" opacity=".64" transform="translate(0 ${frog?57:68})"><ellipse cx="23" rx="7" ry="4"/><ellipse cx="77" rx="7" ry="4"/></g>
     <g class="eyes">${eyes}</g>
-    ${paws?`<g fill="${['#ffda70','#88bfd9','#acd98f','#f8cdd3'][color]}" stroke-width="3.5">
-      <path d="M15 89C15 75 34 75 34 89C35 99 15 99 15 89Z"/><path d="M66 89C65 75 86 76 85 89C85 99 66 99 66 89Z"/></g>`:''}
+    ${paws?pawsFor(color):''}
   </svg>`;
 }
 
@@ -71,89 +70,96 @@ export const titleArt=`<svg class="lettering" viewBox="0 0 531 123" fill="none" 
   <path d="M518 23L510 67" stroke="#b45838" stroke-width="13"/><circle cx="506" cy="89" r="7.5" fill="#b45838" stroke="none"/>
 </svg>`;
 
-const illustration = new URL('./assets/writing-notes.webp',import.meta.url).href;
-export const art=`<img class="art" width="1200" height="800" src="${illustration}" alt="铅笔在淡黄纸条上写字，钢笔在淡蓝纸条上写字">`;
-
-// Animate the two pens as independent sprites along their actual ink trails.
-// The original still is used for reduced motion, slow loads and at rest.
-export function cover(){
-  const cast=[0,1,2,3].map(i=>`<span class="peek">${animal(i,i===2?'happy':'idle',true)}</span>`).join('');
-  return `<div class="cover">
-    <div class="cast" aria-hidden="true">${cast}</div>
-    ${art}
-    <svg class="doodles" viewBox="0 0 1200 800" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-      <path stroke="#dc9f4b" stroke-width="11" d="M-18 325l-36-15m49-15-17-28m43 9-4-29"/>
-      <path stroke="#d69551" stroke-width="9" fill="#fbd683" d="M1210 238q-4 45-35 51 33 4 35 50 6-45 37-50-34-6-37-51Z"/>
-      <path stroke="#79a8ad" stroke-width="8" d="M1254 205v37m-18-19h36M-21 622v44m-22-22h44"/>
-      <path stroke="#d77b68" stroke-width="8" fill="#f4a999" d="M600 71C568 29 538 81 600 113C664 75 629 31 600 71Z"/>
-    </svg>
-  </div>`;
+// Keep paws separate so the animals can hold the notes from behind.
+function pawsFor(color) {
+  return `<g fill="${['#ffda70','#88bfd9','#acd98f','#f8cdd3'][color]}" stroke-width="3.5">
+    <path d="M15 89C15 75 34 75 34 89C35 99 15 99 15 89Z"/><path d="M66 89C65 75 86 76 85 89C85 99 66 99 66 89Z"/>
+  </g>`;
 }
 
+function note(x, angle, paper, fold) {
+  return `<g transform="translate(${x} 243) rotate(${angle})">
+    <path fill="${paper}" d="M-100-95H100Q133-95 133-62V43Q133 51 126 58L96 88Q89 95 80 95H-100Q-133 95-133 62V-62Q-133-95-100-95Z"/>
+    <path fill="${fold}" d="M82 95V65Q82 44 102 44H133Q133 51 126 58L96 88Q89 95 82 95Z"/>
+  </g>`;
+}
+
+export function cover() {
+  const seats = [[152,148,-5],[239,141,-5],[361,141,5],[448,148,5]];
+  const layer = draw => seats.map(([x,y,angle],i)=>
+    `<g transform="translate(${x} ${y}) rotate(${angle}) translate(-50 -89)">${draw(i)}</g>`
+  ).join('');
+  return `<svg class="cover" viewBox="0 0 600 400" xmlns="http://www.w3.org/2000/svg" role="img"
+      aria-label="小鸡、企鹅、青蛙和兔子趴在黄蓝纸条上，铅笔和钢笔各写下一笔"
+      fill="none" stroke="#563f30" stroke-width="4.8" stroke-linecap="round" stroke-linejoin="round">
+    ${layer(i=>animal(i,i===2?'happy':'idle'))}
+    ${note(157,-5,'#ffecab','#ffcd5b')}
+    ${note(443,5,'#c6e8fa','#83c3e6')}
+    ${layer(pawsFor)}
+    <g class="writing">
+      <path class="ink" stroke="#98613f" stroke-width="6" d="M233 249C214 277 196 231 177 255Q163 273 145 269"/>
+      <g class="pen" transform="translate(145 269) rotate(-33)">
+        <rect x="-24" y="-224" width="48" height="52" rx="17" fill="#ff9e90"/>
+        <path fill="#ffd05d" d="M-24-178H24V-47L0-3-24-47Z"/>
+        <path fill="#fff1cb" d="M-24-47Q-12-61 0-47Q12-61 24-47L4-5Q0 3-4-5Z"/>
+        <path fill="#563f30" d="M-10-18H10L3-4Q0 2-3-4Z"/>
+        <rect x="-26" y="-194" width="52" height="20" rx="6" fill="#fffaf0"/>
+        <path stroke="#fff0a0" stroke-width="8" d="M-11-153V-89"/>
+      </g>
+    </g>
+    <g class="writing">
+      <path class="ink" stroke="#416f95" stroke-width="6" d="M367 258C400 219 414 296 455 269"/>
+      <g class="pen" transform="translate(455 269) rotate(33)">
+        <path fill="#ffda78" d="M-14-58L-20-33-3-5Q0 1 3-5L20-33 14-58Z"/>
+        <path d="M0-28V-4" stroke-width="4"/><circle cy="-30" r="4" fill="#563f30" stroke="none"/>
+        <path fill="#79bde4" d="M-24-197Q-24-224 0-224Q24-224 24-197V-111L18-55H-18L-24-111Z"/>
+        <path d="M-11-191V-146" stroke="#c0eaff" stroke-width="8"/>
+        <path d="M12-206H25Q36-206 36-195V-156" stroke-width="6"/>
+        <rect x="-26" y="-126" width="52" height="17" rx="6" fill="#ffdb79"/>
+        <rect x="-21" y="-67" width="42" height="14" rx="5" fill="#ffdb79"/>
+      </g>
+    </g>
+    <path stroke="#e3a045" stroke-width="6" d="M-14 171l-19-8m26-7-11-16m25 7-4-17"/>
+    <path stroke="#d69551" fill="#ffdc7e" transform="translate(11 14)" d="M605 119Q603 142 587 145Q603 147 605 170Q608 147 624 145Q608 142 605 119Z"/>
+    <path stroke="#79a8ad" d="M635 114v17m-8-8h16M-10 311v22m-11-11h22"/>
+    <path stroke="#d77b68" fill="#ffa79a" d="M300 32C281 8 265 38 300 55C335 38 319 8 300 32Z"/>
+  </svg>`;
+}
+
+// Keep the nib on the visible end of the ink, including at the resting pose.
 export function writeCover(){
-  const still=document.querySelector('.cover .art');
-  const reduced=matchMedia('(prefers-reduced-motion:reduce)');
-  if(!still || reduced.matches || !window.Path2D)return;
-  still.decode().then(()=>{
-    if(!still.isConnected || reduced.matches)return;
-    const canvas=document.createElement('canvas');
-    canvas.width=1200;canvas.height=800;
-    const ctx=canvas.getContext('2d');
-    if(!ctx)return;
-    const pens=[
-      {body:'M0 70H130L183 299L284 460L315 564L231 493L107 311L0 204Z',
-        ink:'#a58e67',curve:[452,538,425,579,402,515,365,541,340,560,331,561,315,564]},
-      {body:'M986 60H1200V240L1091 300L960 493L879 564L883 505L905 479L902 470L1014 293L986 263Z',
-        ink:'#385f83',curve:[699,555,746,517,763,538,798,556,823,570,848,574,878,562]}
-    ];
-    const base=document.createElement('canvas');
-    base.width=1200;base.height=800;
-    const bg=base.getContext('2d');
-    bg.drawImage(still,0,0);
-    for(const [i,p] of pens.entries()){
-      // Patch just the small area beneath the moving nib using nearby paper grain.
-      bg.save();
-      const area=new Path2D(i?'M940 0H1200V270L1123 343L987 551L949 608H670V494L840 460Z':'M0 0H219L361 473H469V595H236L60 320L0 260Z');
-      bg.clip(area);
-      bg.clearRect(0,0,1200,800);
-      // Follow the curved upper edges, including the areas beneath the pen shafts.
-      const edge=new Path2D(i?'M880 297Q1032 302 1096 313Q1128 318 1153 336V650H650V299Z'
-        :'M20 353Q45 323 99 315L520 258V650H20Z');
-      bg.clip(edge);
-      const patch=i?[693,326]:[320,305];
-      bg.drawImage(still,...patch,158,182,i?650:20,238,510,394);
-      bg.lineWidth=8;
-      bg.strokeStyle=i?'#7d9ab546':'#d69a465c';
-      bg.stroke(edge);
-      bg.restore();
-      p.path=new Path2D(p.body);
+  const reduced=matchMedia('(prefers-reduced-motion: reduce)');
+  const cover=document.querySelector('.home .cover');
+  if(!cover || reduced.matches)return;
+  const pens=[...cover.querySelectorAll('.writing')].map(group=>{
+    const ink=group.querySelector('.ink');
+    const pen=group.querySelector('.pen');
+    const length=ink.getTotalLength();
+    const rest=pen.getAttribute('transform');
+    ink.setAttribute('stroke-dasharray',length);
+    return {ink,pen,length,rest};
+  });
+  const start=performance.now();
+  function draw(now) {
+    if(!cover.isConnected)return;
+    let moving=false;
+    for(const [index,{ink,pen,length,rest}] of pens.entries()){
+      const t=Math.max(0, (now-start-index*140)/1050);
+      if(t>=1 || reduced.matches){
+        pen.setAttribute('transform',rest);
+        ink.removeAttribute('stroke-dasharray');
+        ink.removeAttribute('stroke-dashoffset');
+        continue;
+      }
+      const distance=length*t*t*(3-2*t);
+      const {x,y}=ink.getPointAtLength(distance);
+      // Pivot at the outside of each sheet to clear the animals' paws.
+      const tilt=Math.atan2((index?532:68)-x,y-150)*180/Math.PI;
+      pen.setAttribute('transform',`translate(${x} ${y}) rotate(${tilt})`);
+      ink.setAttribute('stroke-dashoffset',length-distance);
+      moving=true;
     }
-    const start=performance.now();
-    const render=now=>{
-      const elapsed=now-start;
-      if(elapsed>1260 || !still.isConnected || reduced.matches){
-        canvas.remove();still.hidden=false;return;
-      }
-      ctx.clearRect(0,0,1200,800);ctx.drawImage(base,0,0);
-      for(const [i,p] of pens.entries()){
-        const t=Math.min(1,Math.max(0,(elapsed-i*145)/1080));
-        const end=t*t*(3-2*t);
-        const at=f=>{
-          const a=f<.5?0:6,b=f*2-a/6,u=1-b;
-          return [0,1].map(j=>{
-            const v=a+j,c=p.curve;
-            return c[v]*u**3+3*c[v+2]*u*u*b+3*c[v+4]*u*b*b+c[v+6]*b**3;
-          });
-        };
-        ctx.beginPath();ctx.moveTo(...at(0));
-        for(let j=1;j<=60;j++)ctx.lineTo(...at(end*j/60));
-        ctx.strokeStyle=p.ink;ctx.lineWidth=6;ctx.lineCap='round';ctx.stroke();
-        const [x,y]=at(end);
-        ctx.save();ctx.translate(x,y);ctx.rotate((i?1:-1)*.085*Math.sin(Math.PI*end));
-        ctx.translate(-p.curve[12],-p.curve[13]);ctx.clip(p.path);ctx.drawImage(still,0,0);ctx.restore();
-      }
-      requestAnimationFrame(render);
-    };
-    still.hidden=true;still.after(canvas);requestAnimationFrame(render);
-  }).catch(()=>{still.hidden=false});
+    if(moving)requestAnimationFrame(draw);
+  }
+  draw(start);
 }
