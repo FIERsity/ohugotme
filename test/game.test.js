@@ -20,7 +20,7 @@ test('四个座位、昵称和房主开局；离开大厅后其他人的颜色�
   assert.throws(()=>change(room,'z','join',{}));assert.throws(()=>change(room,'b','cancel',body));
   assert.throws(()=>change(room,'b','start',body));
   change(room,'c','name',{...body,name:' 三三 '});change(room,'b','leave',body);
-  assert.deepEqual(view(room,'c').members[1],{name:'三三',color:2});
+  assert.deepEqual(view(room,'c').members[1],{name:'三三',color:2,animal:2});
   change(room,'e','join',{});assert.equal(view(room,'e').members.at(-1).color,1);
   change(room,'a','start',body);assert.throws(()=>change(room,'z','join',{}));
   assert.throws(()=>change(room,'c','name',{game:room.game,name:'new'}));
@@ -33,13 +33,41 @@ test('选角和改昵称一起生效，不能抢走别人选好的角色',()=>{
   for(const color of [3,-1,4,1.5,null,'1']){
     assert.throws(()=>change(room,'b','name',{...body,color,name:'抢先'}));
   }
-  assert.deepEqual(view(room,'b').members,[{color:3,name:'兔兔'},{color:1,name:'小花'}]);
+  assert.deepEqual(view(room,'b').members,[{color:3,animal:3,name:'兔兔'},{color:1,animal:1,name:'小花'}]);
   change(room,'c','join',{});
   assert.deepEqual(room.colors,[3,1,0]);
   change(room,'a','name',{...body,name:'小白'});
   assert.equal(room.colors[0],3);
   change(room,'a','start',body);
   assert.throws(()=>change(room,'a','name',{game:room.game,round:1,color:2,name:'小灰'}));
+});
+test('八只动物共用四个座位，旧房可换角色，离席后释放角色，重开保留选择',()=>{
+  const room=createRoom('a');
+  const ids=['a','b','c','d'];
+  const game=room.game;
+  for(const id of ids.slice(1))change(room,id,'join',{});
+  delete room.animals;
+  restoreRoom(room);
+  assert.deepEqual(room.animals,[0,1,2,3]);
+  for(const [i,id] of ids.entries())change(room,id,'name',{game,animal:i+4});
+  assert.deepEqual(room.colors,[0,1,2,3]);
+  assert.deepEqual(view(room,'a').members.map(m=>m.name),['汪汪','芋圆','咩咩','乔治']);
+  assert.equal(view(room,'e').phase,'full');
+  assert.throws(()=>change(room,'e','join',{}));
+  for(const animal of [4,7,8,-1,5.3,'6',null]){
+    assert.throws(()=>change(room,'b','name',{game,animal,name:'阿蓝'}));
+  }
+  assert.equal(room.names[1],'');
+  change(room,'b','leave',{game});
+  change(room,'c','name',{game,animal:5});
+  change(room,'b','join',{});
+  change(room,'b','name',{game,animal:6});
+  assert.deepEqual(room.animals,[4,5,7,6]);
+  change(room,'a','start',{game});
+  for(const id of ids)change(room,id,'submit',{game:room.game,round:1,word:'晴天'});
+  for(const id of ids)change(room,id,'again',{game:room.game,round:1});
+  assert.equal(view(room,'a').phase,'write');
+  assert.deepEqual(view(room,'a').members.map(m=>m.animal),[4,5,7,6]);
 });
 for(const n of [2,3,4]){
   test(n+' 人每轮收齐后再揭晓，最后一轮也进入记录',()=>{

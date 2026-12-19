@@ -98,6 +98,20 @@ for (const [engine, mode, count] of [[chromium,worker?'ws':'sse',4], [webkit,wor
     const players = await table(t, engine, count, mode);
     const [a,b] = players;
     const everyone = name => Promise.all(players.map(p => phase(p, name)));
+    if(count===4){
+      await Promise.all(players.map(async(p,i)=>{
+        await action(p,'rename');
+        assert.equal(await p.locator('.role-grid input').count(),8);
+        await p.locator('[name=animal][value="'+(4+i)+'"]').check();
+        await p.locator('#name-form button').click();
+        await p.locator('#room-tools').waitFor({state:'hidden'});
+      }));
+      for(const p of players){
+        await p.waitForFunction(()=>JSON.parse(render_game_to_text()).members.every((m,i)=>m.animal===i+4));
+        assert.equal(await p.locator('.seat').count(),4);
+        assert.deepEqual(await p.locator('.seat .pet').evaluateAll(els=>els.map(e=>Number(e.dataset.pet))),[4,5,6,7]);
+      }
+    }
     await action(a, 'start');
     await everyone('write');
     await b.locator('#word').fill('海风');
@@ -113,6 +127,10 @@ for (const [engine, mode, count] of [[chromium,worker?'ws':'sse',4], [webkit,wor
     assert.equal((await read(b)).words[0], null);
     await Promise.all(players.slice(1).map((p,i) => submit(p,['海风','汽水','树荫'][i])));
     await everyone('reveal');
+    if(count===4){
+      assert.deepEqual(await b.locator('.note .pet').evaluateAll(els=>els.map(e=>Number(e.dataset.pet))),[4,5,6,7]);
+      assert.equal(await b.locator('.slip.lilac .word').innerText(),'海风');
+    }
     await a.locator('[data-target="1"]').click();
     assert.equal(await a.locator('#reaction-menu button').count(),12);
     await a.getByRole('button',{name:'融化',exact:true}).click();
@@ -125,6 +143,7 @@ for (const [engine, mode, count] of [[chromium,worker?'ws':'sse',4], [webkit,wor
     await Promise.all(players.map(p => submit(p,'夏天')));
     await everyone('done');
     await a.locator('.answer .word').waitFor();
+    if(count===4)assert.deepEqual(await a.locator('.winners .pet').evaluateAll(els=>els.map(e=>Number(e.dataset.pet))),[4,5,6,7]);
     for (const p of players) {
       assert.deepEqual((await read(p)).history.map(item => item.round), [2,1]);
       assert.equal(await p.locator('.record-round').count(), 2);
@@ -195,14 +214,14 @@ test('房间邀请、换角色、主题与旧词限制，计时从开局持续�
   await Promise.all([a,b].map(p=>action(p,'rename')));
   await a.locator('#new-name').fill('小白');
   await b.locator('#new-name').fill('小蓝');
-  for(const p of [a,b])await p.locator('[name=color][value="3"]').check();
+  for(const p of [a,b])await p.locator('[name=animal][value="7"]').check();
   await a.locator('#name-form button').click();
   await b.locator('#name-form .status').getByText(/选走/).waitFor();
   assert.equal(await b.locator('#new-name').inputValue(),'小蓝');
-  assert(await b.locator('[name=color][value="3"]').isDisabled());
+  assert(await b.locator('[name=animal][value="7"]').isDisabled());
   await b.locator('#name-form button').click();
   await a.waitForFunction(()=>JSON.parse(render_game_to_text()).members[1].name==='小蓝');
-  assert.deepEqual((await read(a)).members,[{name:'小白',color:3},{name:'小蓝',color:1}]);
+  assert.deepEqual((await read(a)).members,[{name:'小白',color:0,animal:7},{name:'小蓝',color:1,animal:1}]);
   await action(a,'settings');
   await a.locator('#topic').fill('只写水果');
   await a.locator('#no-repeat').check();
@@ -274,7 +293,7 @@ test('超长对局逐页导出并释放预览图片', {timeout:60000}, async t =
       await p.goto(origin);
       await p.evaluate(async () => {
         const {openShare} = await import(new URL('share.js', document.querySelector('script[type=module]').src));
-        const members = ['小满','青禾','珍珠','蜜桃'].map((name,color) => ({name,color}));
+        const members = ['小满','青禾','珍珠','蜜桃'].map((name,color) => ({name,color,animal:color+4}));
         const history = Array.from({length:24}, (_,i) => ({
           round:24-i,
           words:i ? ['夏天'.repeat(21),'🍉'.repeat(20),'Hello. '.repeat(6),'蓝天\n白云'] : members.map(() => '秋天')

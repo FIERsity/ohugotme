@@ -202,9 +202,9 @@ window.addEventListener('scroll',showReturn,{passive:true});
 function showPresence() {
   const el=document.querySelector('#presence');
   if(!el)return;
-  const awayColors=new Set(offline.map(i=>state.members?.[i]?.color));
+  const awayPets=new Set(offline.map(i=>state.members?.[i]?.animal));
   for(const pet of app.querySelectorAll('.seats .pet,.people .pet,.notes .pet')){
-    pet.classList.toggle('away',awayColors.has(Number(pet.dataset.pet)));
+    pet.classList.toggle('away',awayPets.has(Number(pet.dataset.pet)));
   }
   const names=offline.filter(i=>i!==state.seat).map(i=>state.members?.[i]?.name).filter(Boolean);
   const away=names.length && ['lobby','write','wait','reveal','done','stopped'].includes(state.phase);

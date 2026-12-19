@@ -1,4 +1,5 @@
 import {animal} from './art.js';
+import {pets} from './animals.js';
 
 export function matched(words,i){
   return words[i]!=null && words.some((word,j)=>j!==i && word?.trim()===words[i].trim());
@@ -27,7 +28,7 @@ export function resultText(s){
   return {title,answer,detail,agreed};
 }
 
-const papers=['#ffedb8','#dcecf4','#e1eed9','#f6dfe3'];
+const papers=pets.map(pet=>pet.paper);
 const portraits=new Map();
 function portrait(color, happy=false) {
   const key=color+'-'+happy;
@@ -80,7 +81,7 @@ function layout(s){
     const last=round===history.at(-1);
     const title=`第 ${round.round} 轮${last?'  ·  最后一轮':''}`;
     const cards=order.map(i=>({
-      color:s.members[i].color,
+      color:s.members[i].animal,
       echo:matched(round.words,i),
       names:wrap(measure,s.members[i].name,21,cardWidth-83),
       words:wrap(measure,round.words[i],33,cardWidth-42)
@@ -114,8 +115,11 @@ function layout(s){
 
 async function makeImage(pages,index,s){
   const page=pages[index];
-  const avatars=await Promise.all(papers.map((_,color)=>portrait(color)));
-  const happy=await Promise.all(papers.map((_,color)=>portrait(color,true)));
+  const avatars=[],happy=[];
+  await Promise.all(s.members.map(async ({animal:id})=>{
+    avatars[id]=await portrait(id);
+    if(s.phase==='done')happy[id]=await portrait(id,true);
+  }));
   const canvas=document.createElement('canvas');
   canvas.width=width;
   canvas.height=Math.min(maxHeight,Math.ceil(page.y+66));
@@ -173,18 +177,18 @@ async function makeImage(pages,index,s){
       const y=block.y+block.titleLines.length*48+122;
       const h=block.lines.length*62+61;
       const order=seatOrder(s.members).reverse();
-      if(s.phase==='done'){
-        seatOrder(s.members).forEach((seat,i)=>{
-          const x=center+(i-(order.length-1)/2)*78;
-          g.drawImage(happy[s.members[seat].color],x-44,y-80,88,88);
-        });
-      }
       for(const [i,seat] of order.entries()){
         const layer=order.length-i-1;
         g.save();g.translate(center,y+h/2);
         g.rotate((layer%2===0?-1:1)*layer*Math.min(.032,10/h));
-        sheet(-282,-h/2,564,h,papers[s.members[seat].color]);
+        sheet(-282,-h/2,564,h,papers[s.members[seat].animal]);
         g.restore();
+      }
+      if(s.phase==='done'){
+        seatOrder(s.members).forEach((seat,i)=>{
+          const x=center+(i-(order.length-1)/2)*78;
+          g.drawImage(happy[s.members[seat].animal],x-44,y-78,88,88);
+        });
       }
       block.lines.forEach((line,k)=>text(line,center,y+60+k*62,43,'#4d3725','center',550));
     }

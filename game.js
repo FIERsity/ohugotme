@@ -1,11 +1,12 @@
 import {randomUUID} from 'node:crypto';
 import {emoji} from './public/emoji.js';
+import {pets} from './public/animals.js';
 
 export class GameError extends Error {
   constructor(status, message) { super(message); this.status = status; }
 }
 const conflict = message => { throw new GameError(409, message); };
-const petNames=['啾啾','嘎嘎','呱呱','兔兔'];
+const seats=[0,1,2,3];
 const filled = (count,value) => Array(count).fill(value);
 const newRound = count => ({words:filled(count,null), votes:filled(count,false)});
 const revealed = round => round.words.every(word => word !== null);
@@ -28,13 +29,15 @@ function nickname(value='') {
   return value.trim();
 }
 export function createRoom(owner,name) {
-  return {players:[owner], names:[nickname(name)], colors:[0], rules:settings({}), started:false, version:1, ...newGame(1)};
+  return {players:[owner], names:[nickname(name)], colors:[0], animals:[0], rules:settings({}), started:false, version:1, ...newGame(1)};
 }
 export function restoreRoom(room) {
   // Original two-person rooms began automatically when the second player joined.
   room.started ??= room.players.length>1;
   room.names ??= filled(room.players.length,'');
   room.colors ??= room.players.map((_,i)=>i);
+  // Older rooms used one index for both the seat and its animal.
+  room.animals ??= room.colors.slice();
   room.rules ??= settings({});
   room.readyUntil ??= filled(room.players.length,0);
   return room;
@@ -75,7 +78,9 @@ export function change(room, player, action, body, offline = []) {
     if(room.started)conflict('这局已经开始了');
     if(count>=4)conflict('四个座位都坐满了');
     const name=nickname(body.name);
-    room.colors.push([0,1,2,3].find(color=>!room.colors.includes(color)));
+    const color=seats.find(c=>!room.colors.includes(c));
+    room.colors.push(color);
+    room.animals.push(room.animals.includes(color)?pets.findIndex((_,i)=>!room.animals.includes(i)):color);
     room.names.push(name);
     room.players.push(player);
     return;
@@ -86,17 +91,21 @@ export function change(room, player, action, body, offline = []) {
     switch(action){
       case 'name': {
         const name=nickname(body.name);
-        const color=body.color===undefined?room.colors[seat]:body.color;
-        if(!Number.isInteger(color)||color<0||color>3)throw new GameError(400,'选一只小动物吧');
-        if(room.colors[seat]===color && room.names[seat]===name)return false;
-        if(room.colors[seat]!==color && room.colors.includes(color))conflict('这只小动物刚被选走，换一只吧');
-        room.colors[seat]=color;
+        // Older clients select a seat color. The new picker only changes the animal.
+        const legacy=body.animal===undefined && body.color!==undefined;
+        const animal=legacy?body.color:body.animal===undefined?room.animals[seat]:body.animal;
+        if(!Number.isInteger(animal)||!pets[animal]||(legacy&&!seats.includes(animal)))
+          throw new GameError(400,'选一只小动物吧');
+        if(room.animals[seat]===animal && room.names[seat]===name)return false;
+        if(room.animals[seat]!==animal && room.animals.includes(animal))conflict('这只小动物刚被选走，换一只吧');
+        if(legacy && !room.colors.includes(animal))room.colors[seat]=animal;
+        room.animals[seat]=animal;
         room.names[seat]=name;
         return;
       }
       case 'leave':
         if(seat===0)conflict('房主可以取消房间');
-        for(const list of [room.players,room.names,room.colors])list.splice(seat,1);
+        for(const list of [room.players,room.names,room.colors,room.animals])list.splice(seat,1);
         return;
       case 'cancel':
       case 'settings':
@@ -168,7 +177,9 @@ export function view(room,player,from=0){
     const phase=room.ended?'finished':room.started?'locked':room.players.length===4?'full':'invite';
     return {phase,version:room.version};
   }
-  const members=room.names.map((name,i)=>({name:name||petNames[room.colors[i]],color:room.colors[i]}));
+  const members=room.names.map((name,i)=>({
+    name:name||pets[room.animals[i]].name, color:room.colors[i], animal:room.animals[i]
+  }));
   const base={seat,members,game:room.game,version:room.version,rules:room.rules};
   if(!room.started)return {...base,phase:'lobby',code:room.code,ownName:room.names[seat]};
   const index=room.positions[seat], round=room.rounds[index];

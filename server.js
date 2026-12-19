@@ -35,7 +35,7 @@ monitor(active);
 if (dbPath !== ':memory:' && process.env.BACKUP_DIR) scheduleBackups(db, process.env.BACKUP_DIR);
 const types = { html:'text/html', js:'text/javascript', css:'text/css', woff2:'font/woff2', png:'image/png', webp:'image/webp', svg:'image/svg+xml', txt:'text/plain' };
 const files = [
-  '/index.html','/app.js','/art.js','/share.js','/screens.js','/api.js','/storage.js','/sync.js','/dialogs.js','/reactions.js','/effects.js','/emoji.js','/style.css',
+  '/index.html','/app.js','/art.js','/share.js','/screens.js','/api.js','/storage.js','/sync.js','/dialogs.js','/reactions.js','/effects.js','/animals.js','/emoji.js','/style.css',
   '/assets/soft-ui.woff2','/assets/FONT-LICENSE.txt','/assets/notes.svg','/assets/title.svg',
   '/assets/emoji/LICENSE-2.0.txt','/assets/emoji/NOTICE.txt',
   ...emoji.flatMap(({code})=>['svg','webp'].map(ext=>`/assets/emoji/${code}.${ext}`))

@@ -129,7 +129,7 @@ export function receiveReaction(event,s,silent=false){
   }
   if(!item || !holder || !sender)return;
   const burst=document.createElement('span');
-  burst.className=`burst ${colors[sender.color]}`;
+  burst.className=`burst ${colors[sender.animal]}`;
   const icon=new Image(48,48);
   icon.alt=item.name;
   icon.src=asset(item.code,'svg');

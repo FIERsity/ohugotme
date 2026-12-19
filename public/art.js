@@ -1,3 +1,5 @@
+import {pets} from './animals.js';
+
 // Drawn on a shared 100-unit grid. The same paths are used on the canvas keepsake.
 const animals = [
   // Chick
@@ -17,11 +19,42 @@ const animals = [
   // Bunny, one floppy ear
   `<path fill="#f6c5ce" d="M26 38C12 30 4 14 14 10C22 5 38 16 43 32Q51 30 57 32C56 12 63 2 72 5C83 8 76 30 72 39C84 45 92 57 90 71Q87 92 49 91Q8 92 10 68Q10 49 26 38Z"/>
    <path stroke="#e38e9f" stroke-width="6" d="M22 19l9 10M68 15l-3 11"/>
-   <path stroke-width="3.5" fill="none" d="M40 69Q45 74 50 66Q56 74 60 69M48 64h4"/>`
+   <path stroke-width="3.5" fill="none" d="M40 69Q45 74 50 66Q56 74 60 69M48 64h4"/>`,
+  // Floppy ears, round cream muzzle, nose biscuit
+  `<path fill="#ffb774" d="M12 59Q16 22 50 22Q85 22 88 59C95 84 74 91 50 91C26 91 6 84 12 59Z"/>
+   <path fill="#dc7946" d="M32 27C20 17 6 37 4 54C2 70 15 69 22 54Q30 40 32 27ZM68 27C80 17 94 37 96 54C98 70 85 69 78 54Q70 40 68 27Z"/>
+   <path fill="#fff0cb" stroke="none" d="M24 82C27 73 36 58 50 58Q69 59 76 82Q68 89 50 89Q32 89 24 82Z"/>
+   <path fill="#563f30" stroke="none" d="M43 64C43 60 57 60 57 64Q56 70 50 70Q44 70 43 64Z"/>
+   <path stroke-width="3.3" d="M50 68V72M41 72Q45 77 50 72Q55 77 59 72"/>
+   <path stroke="#ffe9b9" stroke-width="4.8" d="M34 44l4-1m24 0 4 1"/>`,
+  // Wide ears and a hook-shaped trunk
+  `<path fill="#c9b6ec" d="M38 34C31 20 15 19 8 30C-1 44 6 73 22 72L78 72C94 73 101 44 92 30C85 19 69 20 62 34Z"/>
+   <path stroke="#ecacd0" stroke-width="7" d="M22 34Q10 35 15 53M78 34Q90 35 85 53"/>
+   <path fill="#c6b5ea" d="M17 64C19 35 30 23 50 23C70 23 81 35 83 64Q86 91 50 91Q14 91 17 64Z"/>
+   <path d="M42 62C40 77 47 84 58 81C67 79 66 68 60 71Q54 75 55 62" fill="#c6b5ea" stroke-width="3.5"/>
+   <path stroke="#8975b1" stroke-width="2.6" d="M46 68h2.6M47 73h2.6"/>
+   <path fill="#c6b5ea" d="M43 23.5Q36 13 42 13Q48 11 51 21Q54 14 58 17T57 23.5" stroke-width="3.8"/>`,
+  // Five round locks of wool, short ears and a curl
+  `<path fill="#fffaf0" d="M13 56C1 46 10 30 22 32Q22 15 39 18Q51 3 64 19Q81 16 81 33C95 33 98 48 88 56Q100 71 82 77Q78 91 63 87Q51 95 36 87Q20 90 17 77Q0 70 13 56Z"/>
+   <path fill="#f7ccb1" d="M23 47Q12 43 5 54Q2 63 20 61M77 47Q88 43 95 54Q98 63 80 61" stroke-width="3.5"/>
+   <path fill="#ffdfb8" d="M19 61Q19 45 33 42Q42 47 50 40Q57 47 67 42Q81 45 81 61Q82 82 50 82Q18 82 19 61Z" stroke-width="3.3"/>
+   <path d="M44 28Q45 23 50 23C58 23 56 33 50 30" stroke="#c99c73" stroke-width="3.4"/>
+   <path d="M47 64Q50 66 53 64M50 66V69M44 69Q50 75 56 69" stroke-width="3.1"/>`,
+  // Three soft spines and one milk tooth
+  `<path d="M14 61Q-9 34 22 40Q10 12 39 26Q46-2 60 25L66 41Z" fill="#ffb372"/>
+   <path fill="#78cdbb" d="M11 65C11 38 29 22 54 22C79 22 88 44 90 63Q94 91 51 91Q9 91 11 65Z"/>
+   <path stroke="none" fill="#d6f5d7" d="M15 73Q52 59 87 73Q81 89 51 89Q21 89 15 73Z"/>
+   <path d="M39 68L45 77L50 69" fill="#fffdf2" stroke-width="2.8"/>
+   <path d="M36 67Q50 71 65 66" stroke-width="3.6"/>
+   <path d="M46 58v.3m8-.3v.3" stroke-width="3"/>
+   <path d="M63 36l.2.1m7 5l.1.1" stroke="#4aa991" stroke-width="5"/>`
 ];
 export function animal(color, mood='idle', paws=false) {
-  const frog=color===2;
-  const dx=frog?21:17, y=frog?37:58;
+  const [dx,y,cheekX,cheekY]=[
+    [17,58,23,68],[17,58,23,68],[21,37,23,57],[17,58,23,68],
+    [17,57,23,68],[16,56,27,66],[15,57,27,66],[18,54,23,64]
+  ][color];
+  const blush=color<4?7:color===6?5:6;
   const eyes=[-dx,dx].map(d=>`<g transform="translate(${50+d} ${y})">
     <ellipse class="eye" display="${mood==='happy'?'none':'inline'}" rx="3.65" ry="4.7" fill="#503c30" stroke="none"/>
     <path class="smile-eye" d="M-5 1q5-9 10 0" fill="none" display="${mood==='happy'?'inline':'none'}"/>
@@ -29,7 +62,7 @@ export function animal(color, mood='idle', paws=false) {
   </g>`).join('');
   return `<svg class="pet ${mood}" data-pet="${color}" viewBox="0 0 100 100" width="100" height="100" fill="none" aria-hidden="true" stroke="#563f30" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" xmlns="http://www.w3.org/2000/svg">
     ${animals[color]}
-    <g stroke="none" fill="#f18073" opacity=".64" transform="translate(0 ${frog?57:68})"><ellipse cx="23" rx="7" ry="4"/><ellipse cx="77" rx="7" ry="4"/></g>
+    <g stroke="none" fill="#f18073" opacity=".64" transform="translate(0 ${cheekY})"><ellipse cx="${cheekX}" rx="${blush}" ry="4"/><ellipse cx="${100-cheekX}" rx="${blush}" ry="4"/></g>
     <g class="eyes">${eyes}</g>
     ${paws?pawsFor(color):''}
   </svg>`;
@@ -59,7 +92,7 @@ export const titleArt = `<img class="lettering" width="666" height="152" src="${
 
 // Keep paws separate so the animals can hold the notes from behind.
 function pawsFor(color) {
-  return `<g fill="${['#ffda70','#88bfd9','#acd98f','#f8cdd3'][color]}" stroke-width="3.5">
+  return `<g fill="${pets[color].paw}" stroke-width="3.5">
     <path d="M15 89C15 75 34 75 34 89C35 99 15 99 15 89Z"/><path d="M66 89C65 75 86 76 85 89C85 99 66 99 66 89Z"/>
   </g>`;
 }

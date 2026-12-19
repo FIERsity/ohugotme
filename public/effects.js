@@ -109,7 +109,7 @@ export function transition(old,s,from){
     return;
   }
   if(s.phase==='lobby' && s.members.length>old.members?.length){
-    const seat=room.querySelector(`.seat.${colors[s.members.at(-1).color]}`);
+    const seat=room.querySelector(`.seat.paper.${colors[s.members.at(-1).animal]}`);
     seat?.classList.add('arrived');
     chime([554,740]);
   }

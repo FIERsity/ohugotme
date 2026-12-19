@@ -15,12 +15,12 @@ export function syncRoles(s){
   const form=toolsContent.querySelector('#name-form');
   if(!form)return;
   let selected;
-  for(const input of form.querySelectorAll('[name=color]')){
-    input.disabled=s.members.some((m,i)=>i!==s.seat&&m.color===Number(input.value));
+  for(const input of form.querySelectorAll('[name=animal]')){
+    input.disabled=s.members.some((m,i)=>i!==s.seat&&m.animal===Number(input.value));
     if(input.checked)selected=input;
   }
   if(selected?.disabled){
-    form.querySelector('[value="'+s.members[s.seat].color+'"][name=color]').checked=true;
+    form.querySelector('[value="'+s.members[s.seat].animal+'"][name=animal]').checked=true;
     form.querySelector('.status').textContent='这只小动物刚被选走，换一只吧。';
   }
 }
@@ -133,7 +133,7 @@ export function bindForms(endpoint, read, update){
       const settings=form.id==='settings-form';
       const body=settings
         ? {game,topic:form.querySelector('#topic').value,noRepeat:form.querySelector('#no-repeat').checked}
-        : {game,name:form.querySelector('#new-name').value,color:Number(form.elements.color.value)};
+        : {game,name:form.querySelector('#new-name').value,animal:Number(form.elements.animal.value)};
       const url=endpoint+(settings?'/settings':'/name');
       const task=saving.then(()=>api(url,body));
       saving=task.catch(()=>{});

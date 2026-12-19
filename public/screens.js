@@ -1,7 +1,8 @@
 import {resultText, seatOrder, matched, formatTime} from './share.js';
 import {animal, icon, cover} from './art.js';
+import {pets} from './animals.js';
 
-export const colors=['yellow','blue','green','pink'];
+export const colors=pets.map(pet=>pet.color);
 export const escape = text => String(text ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 export const primary = (action,label) => `<button class="primary" data-action="${action}">${label}</button>`;
 export const secondary = (action,label) => `<button class="secondary" data-action="${action}">${label}</button>`;
@@ -55,7 +56,7 @@ export function roomMenu(s){
 }
 
 function label(member,own=false,mood='idle'){
-  return `<span class="label ${colors[member.color]}">${animal(member.color,mood)}<bdi title="${escape(member.name)}">${escape(member.name)}</bdi>${own?'<span class="you">（你）</span>':''}</span>`;
+  return `<span class="label ${colors[member.animal]}">${animal(member.animal,mood)}<bdi title="${escape(member.name)}">${escape(member.name)}</bdi>${own?'<span class="you">（你）</span>':''}</span>`;
 }
 
 export function invitePanel(s,dialog=false){
@@ -70,28 +71,28 @@ export function invitePanel(s,dialog=false){
   </div>`;
 }
 
-const pets=['小鸡','企鹅','青蛙','兔子'];
 export function roleForm(s){
   const mine=s.members[s.seat];
   return `<form id="name-form">
     <label class="field">怎么称呼你？<input id="new-name" maxlength="32" autocomplete="off" placeholder="不填就用小动物的名字" value="${escape(s.ownName)}"></label>
     <div class="role-grid" role="radiogroup" aria-label="选择小动物">${pets.map((pet,i)=>`
-      <label class="${colors[i]}"><input type="radio" name="color" value="${i}" ${mine.color===i?'checked':''}>
-        ${animal(i,'happy')}<span>${pet}</span><small>已选</small></label>`).join('')}</div>
+      <label class="${colors[i]}"><input type="radio" name="animal" aria-label="${pet.species}" value="${i}" ${mine.animal===i?'checked':''}>
+        ${animal(i,'happy')}<span>${pet.species}</span><small>已选</small></label>`).join('')}</div>
     <button class="primary" type="submit">坐好了！</button><p class="status" role="status"></p>
   </form>`;
 }
 
 function lobby(s){
   const count=s.members.length;
-  const seats=colors.map((color,c)=>{
+  const seats=colors.slice(0,4).map((emptyColor,c)=>{
     const i=s.members.findIndex(m=>m.color===c);
-    if(i<0)return `<button class="seat vacant ${color}" data-action="invite" aria-label="邀请朋友到空位">${icon('plus')}</button>`;
+    if(i<0)return `<button class="seat vacant ${emptyColor}" data-action="invite" aria-label="邀请朋友到空位">${icon('plus')}</button>`;
+    const pet=s.members[i].animal;
     const own=i===s.seat;
     const tag=own?'button':'div';
     const status=i===0?(own?'房主 · 你':'房主'):own?'你':'';
-    return `<${tag} class="seat paper ${color}" ${own?'data-action="rename" title="选择角色或改昵称"':''}>
-      ${animal(c)}
+    return `<${tag} class="seat paper ${colors[pet]}" ${own?'data-action="rename" title="选择角色或改昵称"':''}>
+      ${animal(pet)}
       <strong><bdi title="${escape(s.members[i].name)}">${escape(s.members[i].name)}</bdi>${own?icon('edit')+'<span class="sr-only">选择角色或改昵称</span>':''}</strong>
       ${status?`<span class="seat-tag">${status}</span>`:''}</${tag}>`;
   }).join('');
@@ -158,7 +159,7 @@ export function notes(s,interactive=false){
       :`<span class="word ${wordSize(word)}" dir="auto"><span class="${mark?'mark':''}">${escape(word)}</span></span>`;
     const tag=interactive?'button':'div';
     const action=interactive?`data-action="react" data-target="${i}" aria-haspopup="dialog"`:'';
-    return `<div class="slip ${colors[member.color]}" data-seat="${i}">
+    return `<div class="slip ${colors[member.animal]}" data-seat="${i}">
       <${tag} class="note paper" ${action}>
         <span class="note-top">${label(member,i===s.seat,mood)}${interactive?face:''}</span>
         ${content}${interactive?'<span class="sr-only">给这张纸条发表情</span>':''}
@@ -178,7 +179,7 @@ function historyList(s){
   const rows=rounds.map(r=>{
     const last=finished && r===rounds.at(-1);
     const wide=r.words.some(word=>word.includes('\n')||Array.from(word).length>(order.length===2?8:4));
-    const entries=order.map(i=>`<div class="record-entry ${colors[s.members[i].color]}" data-author="${i}">${wide?label(s.members[i]):''}<span class="usertext" dir="auto"><span class="${matched(r.words,i)?'echo':''}">${escape(r.words[i])}</span></span></div>`).join('');
+    const entries=order.map(i=>`<div class="record-entry ${colors[s.members[i].animal]}" data-author="${i}">${wide?label(s.members[i]):''}<span class="usertext" dir="auto"><span class="${matched(r.words,i)?'echo':''}">${escape(r.words[i])}</span></span></div>`).join('');
     return `<div class="row record-round ${last?'last':''} ${wide?'wide':''}" data-round="${r.round}">
       <small>第${r.round}轮${last?'<span class="sr-only"> · 最后一轮</span>':''}</small>
       <div class="record-words">${entries}</div>
@@ -200,8 +201,8 @@ function result(s){
   const time=s.elapsedMs==null?'':`<span class="duration">用时 ${formatTime(s.elapsedMs)}</span>`;
   if(s.phase==='stopped')return `<section class="result"><h2>${escape(summary.title)}</h2><p>${summary.detail}</p>${time}</section>`;
   const answer=summary.answer;
-  const stack=seatOrder(s.members).reverse().map(i=>`<span class="paper ${colors[s.members[i].color]}"></span>`).join('');
-  const friends=seatOrder(s.members).map(i=>animal(s.members[i].color,'happy',true)).join('');
+  const stack=seatOrder(s.members).map((i,layer)=>`<span class="paper layer-${layer} ${colors[s.members[i].animal]}"></span>`).reverse().join('');
+  const friends=seatOrder(s.members).map(i=>animal(s.members[i].animal,'happy',true)).join('');
   return `<section class="result win">
     <h1>${summary.agreed?'虽然写得不一样，<br>但我们想到一块了！':'想到一块了！'}</h1>
     <p class="timing">经过 ${s.history.length} 轮${time}</p>
@@ -227,7 +228,7 @@ export function scene(s,name){
   if(s.phase==='write'){
     const mine=s.members[s.seat];
     content=`<form id="compose">
-      <label class="composer paper ${colors[mine.color]}" for="word">${label(mine,true,'thinks')}
+      <label class="composer paper ${colors[mine.animal]}" for="word">${label(mine,true,'thinks')}
         <textarea id="word" dir="auto" rows="1" aria-label="写下你想到的词" placeholder="写下你想到的词" required></textarea>
       </label>
       <div id="other-ready" class="people" aria-live="polite">${people(s)}</div>
