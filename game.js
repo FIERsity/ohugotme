@@ -5,6 +5,7 @@ export class GameError extends Error {
   constructor(status, message) { super(message); this.status = status; }
 }
 const conflict = message => { throw new GameError(409, message); };
+const petNames=['啾啾','嘎嘎','呱呱','兔兔'];
 const filled = (count,value) => Array(count).fill(value);
 const newRound = count => ({words:filled(count,null), votes:filled(count,false)});
 const revealed = round => round.words.every(word => word !== null);
@@ -85,7 +86,11 @@ export function change(room, player, action, body, offline = []) {
     switch(action){
       case 'name': {
         const name=nickname(body.name);
-        if(room.names[seat]===name)return false;
+        const color=body.color===undefined?room.colors[seat]:body.color;
+        if(!Number.isInteger(color)||color<0||color>3)throw new GameError(400,'选一只小动物吧');
+        if(room.colors[seat]===color && room.names[seat]===name)return false;
+        if(room.colors[seat]!==color && room.colors.includes(color))conflict('这只小动物刚被选走，换一只吧');
+        room.colors[seat]=color;
         room.names[seat]=name;
         return;
       }
@@ -163,9 +168,9 @@ export function view(room,player,from=0){
     const phase=room.ended?'finished':room.started?'locked':room.players.length===4?'full':'invite';
     return {phase,version:room.version};
   }
-  const members=room.names.map((name,i)=>({name:name||'玩家'+(room.colors[i]+1),color:room.colors[i]}));
+  const members=room.names.map((name,i)=>({name:name||petNames[room.colors[i]],color:room.colors[i]}));
   const base={seat,members,game:room.game,version:room.version,rules:room.rules};
-  if(!room.started)return {...base,phase:'lobby',code:room.code};
+  if(!room.started)return {...base,phase:'lobby',code:room.code,ownName:room.names[seat]};
   const index=room.positions[seat], round=room.rounds[index];
   const stopped=Number.isInteger(room.stoppedBy), open=revealed(round);
   const phase=stopped?'stopped':room.ended?'done':open?'reveal':round.words[seat]!==null?'wait':'write';

@@ -1,21 +1,40 @@
 import {api} from './api.js';
-import {escape, invitePanel, settingsForm, rules, roomMenu} from './screens.js';
+import {escape, invitePanel, settingsForm, rules, roomMenu, roleForm} from './screens.js';
 import {storeName} from './storage.js';
 import {soundPreference} from './effects.js';
 
 export const toolsDialog=document.querySelector('#room-tools');
 export const toolsContent=document.querySelector('#tools-content');
 document.querySelector('#tools-close').onclick=()=>toolsDialog.close();
+toolsDialog.addEventListener('click',e=>{
+  if(e.target!==toolsDialog)return;
+  const r=toolsDialog.getBoundingClientRect();
+  if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)toolsDialog.close();
+});
+export function syncRoles(s){
+  const form=toolsContent.querySelector('#name-form');
+  if(!form)return;
+  let selected;
+  for(const input of form.querySelectorAll('[name=color]')){
+    input.disabled=s.members.some((m,i)=>i!==s.seat&&m.color===Number(input.value));
+    if(input.checked)selected=input;
+  }
+  if(selected?.disabled){
+    form.querySelector('[value="'+s.members[s.seat].color+'"][name=color]').checked=true;
+    form.querySelector('.status').textContent='这只小动物刚被选走，换一只吧。';
+  }
+}
 function showTools(title,content){
   document.querySelector('#tools-title').textContent=title;
   toolsContent.innerHTML=content;
+  toolsDialog.scrollTop=0;
   if(!toolsDialog.open)toolsDialog.showModal();
   else document.querySelector('#tools-title').focus();
 }
 
 export async function roomTool(action, {read, inviteUrl, notice, button}){
   const state=read();
-  if(action==='rules'){showTools('怎么玩',rules());return true}
+  if(action==='rules'){showTools('怎么玩',rules(state));return true}
   if(action==='menu'){
     showTools('房间菜单',roomMenu(state));
     soundPreference();
@@ -31,26 +50,30 @@ export async function roomTool(action, {read, inviteUrl, notice, button}){
   }
   if(action==='settings'){showTools('玩法设置',settingsForm(state));return true}
   if(action==='enter-code'){
-    showTools('用房间码加入','<form id="code-form"><label class="field">房间码<input id="code" maxlength="16" autocapitalize="characters" autocomplete="off" required placeholder="输入 8 位房间码"></label><button class="primary">查找房间</button><p class="status" role="status"></p></form>');
+    showTools('加入房间','<form id="code-form"><label class="field">房间码<input id="code" maxlength="16" autocapitalize="characters" autocomplete="off" required placeholder="8 位房间码" spellcheck="false"></label><button class="primary">下一步</button><p class="status" role="status"></p></form>');
     document.querySelector('#code').focus();return true;
   }
   if(action==='invite'){
-    if(navigator.share){
-      try{
-        await navigator.share({title:'想到一块了！',text:'朋友邀请你玩《想到一块了！》',url:inviteUrl()});
-        return true;
-      }catch(error){if(error.name==='AbortError')return true}
+    showTools('邀请朋友',invitePanel(state,true)+'<p role="status"></p>');
+    return true;
+  }
+  if(action==='send-invite'){
+    try{await navigator.share({title:'想到一块了！',text:'朋友邀请你玩《想到一块了！》',url:inviteUrl()})}
+    catch(error){
+      if(error.name!=='AbortError'&&button.isConnected&&toolsDialog.open)
+        toolsContent.querySelector('[role=status]').textContent='分享失败，可以复制链接。';
     }
-    if(read() === state && state.phase==='lobby' && !toolsDialog.open)showTools('邀请朋友',invitePanel(state,true)+'<p role="status"></p>');
     return true;
   }
   if(action==='rename'){
-    showTools('你的昵称','<form id="name-form"><label class="field">昵称<input id="new-name" maxlength="32" value="'+escape(state.members[state.seat].name)+'"></label><button class="primary">保存昵称</button><p class="status" role="status"></p></form>');
-    document.querySelector('#new-name').select();return true;
+    showTools('选择角色',roleForm(state));
+    syncRoles(state);
+    return true;
   }
   if(action==='copy'||action==='copy-code'){
     const panel=toolsDialog.open?toolsContent:document.querySelector('#app');
     const original=panel.querySelector('.invite-line');
+    panel.querySelector('.url')?.remove();
     const value=action==='copy-code'?state.code:inviteUrl();
     const status=panel===toolsContent?panel.querySelector('[role="status"]'):null;
     function report(message){
@@ -96,7 +119,7 @@ export function bindForms(endpoint, read, update){
   toolsContent.addEventListener('submit',async event=>{
     event.preventDefault();
     const form=event.target;
-    const button=form.querySelector('button');
+    const button=form.querySelector('button.primary');
     if(button.disabled)return;
     const current=()=>toolsDialog.open && form.isConnected;
     button.disabled=true;
@@ -110,7 +133,7 @@ export function bindForms(endpoint, read, update){
       const settings=form.id==='settings-form';
       const body=settings
         ? {game,topic:form.querySelector('#topic').value,noRepeat:form.querySelector('#no-repeat').checked}
-        : {game,name:form.querySelector('input').value};
+        : {game,name:form.querySelector('#new-name').value,color:Number(form.elements.color.value)};
       const url=endpoint+(settings?'/settings':'/name');
       const task=saving.then(()=>api(url,body));
       saving=task.catch(()=>{});
@@ -119,6 +142,7 @@ export function bindForms(endpoint, read, update){
       update(result);
       if(current())toolsDialog.close();
     }catch(error){
+      if(error.status===409)try{update(await api(endpoint))}catch{}
       if(current())form.querySelector('.status').textContent=error.status?error.message:'连接失败，请重试';
     }finally{button.disabled=false}
   });

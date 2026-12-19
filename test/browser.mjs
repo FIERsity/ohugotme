@@ -50,7 +50,8 @@ async function table(t, engine, count, mode) {
   assert(await wordmark.isVisible());
   assert.equal(await wordmark.evaluate(img => img.src), title);
   assert.equal(await a.locator('.seat.vacant').count(),3);
-  assert(await a.locator('.lobby-actions [data-action=invite]').isVisible());
+  assert(await a.locator('.invite-line [data-action=invite]').isVisible());
+  assert(await a.locator('[data-action=start]').isDisabled());
   for (const [i, guest] of players.slice(1).entries()) {
     if (i === 0) {
       await guest.goto(origin);
@@ -183,6 +184,44 @@ test('三人对局的菜单、回看、投票与撤回，减少动态时也能�
   assert.equal(await b.locator('.winners .pet.happy').count(),3);
   assert.equal(await b.locator('.past .last[data-round="2"]').count(),1);
   assert(await b.evaluate(() => document.documentElement.scrollWidth===innerWidth));
+});
+
+test('房间邀请、换角色、主题与旧词限制，计时从开局持续到结算', {timeout:45000}, async t=>{
+  const [a,b]=await table(t,chromium,2,'sse');
+  await a.locator('.invite-friend').click();
+  await a.locator('#room-tools [data-action=copy]').waitFor();
+  assert.equal(await a.locator('#room-tools .code b').innerText(),await a.locator('.lobby .code b').innerText());
+  await a.locator('#tools-close').click();
+  await Promise.all([a,b].map(p=>action(p,'rename')));
+  await a.locator('#new-name').fill('小白');
+  await b.locator('#new-name').fill('小蓝');
+  for(const p of [a,b])await p.locator('[name=color][value="3"]').check();
+  await a.locator('#name-form button').click();
+  await b.locator('#name-form .status').getByText(/选走/).waitFor();
+  assert.equal(await b.locator('#new-name').inputValue(),'小蓝');
+  assert(await b.locator('[name=color][value="3"]').isDisabled());
+  await b.locator('#name-form button').click();
+  await a.waitForFunction(()=>JSON.parse(render_game_to_text()).members[1].name==='小蓝');
+  assert.deepEqual((await read(a)).members,[{name:'小白',color:3},{name:'小蓝',color:1}]);
+  await action(a,'settings');
+  await a.locator('#topic').fill('只写水果');
+  await a.locator('#no-repeat').check();
+  await a.locator('#settings-form button').click();
+  await b.locator('.table-head').getByText(/只写水果/).waitFor();
+  await action(a,'start');
+  await phase(b,'write');
+  assert.match(await b.locator('.topic').innerText(),/只写水果.*每轮换新词/);
+  const initial=await b.locator('#clock').innerText();
+  await b.waitForFunction(first=>document.querySelector('#clock').innerText!==first,initial);
+  await Promise.all([submit(a,'苹果'),submit(b,'香蕉')]);
+  await Promise.all([a,b].map(p=>action(p,'next')));
+  await submit(b,'苹果');
+  await b.getByText(/前几轮已经写过/).waitFor();
+  await Promise.all([submit(a,'橘子'),submit(b,'橘子')]);
+  await phase(b,'done');
+  assert((await read(b)).elapsedMs>=900);
+  await b.locator('.result .duration').waitFor();
+  assert.match(await b.locator('.result .duration').innerText(),/用时/);
 });
 
 test('慢网返回时保留新弹窗和输入，离线玩家不能触发重开', {timeout:60000}, async t => {

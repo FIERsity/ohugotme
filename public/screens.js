@@ -10,20 +10,30 @@ const titles={
   locked:'这局已经开始了',finished:'这局已经结束了',stopped:'这局结束了'
 };
 
-export function rules(){
-  return `<div class="rules"><div class="friends">${colors.map((_,i)=>animal(i)).join('')}</div>
-    <p>2–4 人一起玩，两个人入座就能开始。</p>
-    <p>大家各自写一个心里想着的词，都写好后一起揭晓。直到大家想到一块了！</p>
-    <p>写法不同也能算。点「我觉得算！」，大家都认可就算成功。有人进入下一轮后，本轮投票结束。</p>
-    <p>揭晓后点纸条，可以给朋友发个表情。</p>
+export function rules(s){
+  return `<div class="rules">
+    <p class="rule-intro">2–4 人，偷偷写一个词。<br>所有人都写好，纸条一起翻开。</p>
+    <div class="example" aria-label="第一轮，小鸡写了太阳，企鹅写了下雨">
+      <div class="paper yellow">${animal(0,'happy')}太阳</div>
+      <div class="paper blue">${animal(1,'happy')}下雨</div>
+    </div>
+    <section><h3>没想到一块？</h3><p>看看大家的词，下一轮再写一个。<br>「太阳」加「下雨」，你想到了什么？</p></section>
+    <div class="example" aria-label="下一轮都写了彩虹">
+      <div class="paper yellow">${animal(0,'happy')}彩虹</div>
+      <div class="paper blue">${animal(1,'happy')}彩虹</div>
+    </div>
+    <section><h3>写得一样就赢啦！</h3><p>意思一样，写法不同？点「我觉得算！」<br>大家都同意，也算赢。<br>有人进入下一轮，投票就结束了。</p></section>
+    <div class="rule-tip">揭晓后，点纸条给朋友发表情。<br>慢慢想，时钟只记录整局用时。</div>
+    ${s?.rules?`<p class="rule-choice">本局玩法 · ${ruleSummary(s)||'自由联想'}</p>`:'<p class="rule-choice">开局前，房主可以定主题，或开启「每轮换新词」。</p>'}
+    ${primary('dismiss','知道了')}
     <button class="link" data-action="credits">字体与表情授权</button>
   </div>`;
 }
 
 export function navigation(s){
   if(['write','wait','reveal','lobby'].includes(s.phase))
-    return '<button class="room-action more" aria-label="房间菜单" aria-haspopup="dialog" data-action="menu">•••</button>';
-  return '<a class="room-action" href="/">返回首页</a>';
+    return `<button class="room-action help" aria-label="怎么玩" aria-haspopup="dialog" data-action="rules">${icon('help')}</button><button class="room-action more" aria-label="房间菜单" aria-haspopup="dialog" data-action="menu">•••</button>`;
+  return '<a class="room-action" href="/">回到首页</a>';
 }
 
 function ruleSummary(s){
@@ -51,11 +61,25 @@ function label(member,own=false,mood='idle'){
 export function invitePanel(s,dialog=false){
   const code=s.code.slice(0,4)+' '+s.code.slice(4);
   return `<div class="invite-line">
-    <button data-action="copy-code" class="code" aria-label="复制房间码" title="复制房间码">
+    <button data-action="copy-code" class="code" aria-label="复制房间码 ${code}" title="复制房间码">
       <span>房间码</span><b>${code}</b>${icon('copy')}
     </button>
-    <button class="${dialog?'secondary':'copy-link'}" data-action="copy">复制邀请链接</button>
+    ${dialog?primary('copy',icon('copy')+'<span>复制邀请链接</span>')+
+      (navigator.share?secondary('send-invite',icon('send')+'分享给朋友'):''):
+      `<button class="invite-friend" data-action="invite">${icon('friends')}邀请朋友</button>`}
   </div>`;
+}
+
+const pets=['小鸡','企鹅','青蛙','兔子'];
+export function roleForm(s){
+  const mine=s.members[s.seat];
+  return `<form id="name-form">
+    <label class="field">怎么称呼你？<input id="new-name" maxlength="32" autocomplete="off" placeholder="不填就用小动物的名字" value="${escape(s.ownName)}"></label>
+    <div class="role-grid" role="radiogroup" aria-label="选择小动物">${pets.map((pet,i)=>`
+      <label class="${colors[i]}"><input type="radio" name="color" value="${i}" ${mine.color===i?'checked':''}>
+        ${animal(i,'happy')}<span>${pet}</span><small>已选</small></label>`).join('')}</div>
+    <button class="primary" type="submit">坐好了！</button><p class="status" role="status"></p>
+  </form>`;
 }
 
 function lobby(s){
@@ -66,22 +90,25 @@ function lobby(s){
     const own=i===s.seat;
     const tag=own?'button':'div';
     const status=i===0?(own?'房主 · 你':'房主'):own?'你':'';
-    return `<${tag} class="seat paper ${color}" ${own?'data-action="rename" title="改昵称"':''}>
+    return `<${tag} class="seat paper ${color}" ${own?'data-action="rename" title="选择角色或改昵称"':''}>
       ${animal(c)}
-      <strong><bdi title="${escape(s.members[i].name)}">${escape(s.members[i].name)}</bdi>${own?icon('edit')+'<span class="sr-only">改昵称</span>':''}</strong>
+      <strong><bdi title="${escape(s.members[i].name)}">${escape(s.members[i].name)}</bdi>${own?icon('edit')+'<span class="sr-only">选择角色或改昵称</span>':''}</strong>
       ${status?`<span class="seat-tag">${status}</span>`:''}</${tag}>`;
   }).join('');
   const summary=ruleSummary(s);
-  const settings=s.seat===0?`<button class="link settings" data-action="settings">${icon('settings')}${summary||'玩法设置'}</button>`
-    :summary?`<p class="status">${summary}</p>`:'';
-  const start=count===1 ? primary('invite',icon('send')+'邀请朋友')+'<p class="status">再来一人就能开始</p>'
-    :s.seat===0 ? primary('start','开始游戏'):'<p class="status">等房主开始游戏…</p>';
-  return `<div class="seats">${seats}</div>${count<4?invitePanel(s):''}<div class="lobby-actions">${start}${settings}</div>`;
+  const settings=s.seat===0?`<button class="settings" data-action="settings">${icon('settings')}玩法设置</button>`:'';
+  const start=s.seat===0?`<button class="primary" data-action="start" ${count<2?'disabled':''}>${icon('edit')}开始游戏</button>`:'';
+  const hint=count<2?'再来一人就能开始。':s.seat?'选好角色，等房主开始。':'点自己的纸条，换角色或改昵称。';
+  return `${count<4?invitePanel(s):''}
+    <div class="table-head"><span>${summary||'自由联想'}</span>${settings}</div>
+    <div class="seats">${seats}</div>
+    <div class="lobby-actions"><p class="status">${hint}</p>${start||secondary('rules',icon('help')+'怎么玩')}</div>`;
 }
 
 export function settingsForm(s){
   return `<form id="settings-form">
-    <label class="field">主题（选填）<input id="topic" maxlength="32" placeholder="比如，小时候的夏天" value="${escape(s.rules?.topic)}"></label>
+    <label class="field">写词范围（选填）<input id="topic" maxlength="32" placeholder="比如，只写水果" value="${escape(s.rules?.topic)}"></label>
+    <p class="hint">不填就自由联想。定了主题，大家一起判断写的词算不算。</p>
     <label class="switch"><input type="checkbox" id="no-repeat" ${s.rules?.noRepeat?'checked':''}>每轮换新词</label>
     <p class="hint">开启后，所有人都要避开前几轮已经揭晓的词。</p>
     <button class="primary">保存设置</button><p class="status" role="status"></p>
@@ -164,7 +191,7 @@ function historyList(s){
 
 export function rematch(s){
   const n=s.rematchVotes.filter(Boolean).length;
-  return `<div class="choices">${s.again?primary('unready','取消等待'):primary('again',icon('again')+'再玩一局')}${secondary('share',icon('share')+'分享这局')}</div>
+  return `<div class="choices">${s.again?primary('unready','取消等待'):primary('again',icon('again')+'再来一局')}${secondary('share',icon('share')+'分享这局')}</div>
     <p class="status" role="status">${n?`想再玩一局的有 ${n} / ${s.members.length} 人，确认有效期 2 分钟`:''}</p>`;
 }
 
@@ -191,10 +218,10 @@ function result(s){
 export function scene(s,name){
   if(s.phase==='lobby')return lobby(s);
   if(s.phase==='invite')return `<div class="lobbyart">${cover()}</div>
-    <form id="join-form"><label class="field">你的昵称（选填）<input id="join-name" maxlength="32" placeholder="怎么称呼你？" value="${escape(name)}"></label>
-    ${primary('join','加入游戏')}</form><button class="quiet how" data-action="rules">怎么玩</button>`;
+    <form id="join-form"><label class="field">你的昵称（选填）<input id="join-name" maxlength="32" placeholder="不填就用小动物的名字" value="${escape(name)}"></label>
+    ${primary('join','加入房间')}</form><button class="quiet how" data-action="rules">怎么玩</button>`;
   if(s.phase==='full')return '<p class="status">有空位时，这里会自动显示加入按钮。</p>';
-  if(['closed','finished','locked'].includes(s.phase))return '<a class="back" href="/">返回首页</a>';
+  if(['closed','finished','locked'].includes(s.phase))return '<a class="back" href="/">回到首页</a>';
   if(s.phase==='done'||s.phase==='stopped')return `${result(s)}<div class="rematch">${rematch(s)}</div>${historyList(s)}`;
   let content;
   if(s.phase==='write'){
@@ -221,7 +248,7 @@ export function scene(s,name){
 export function frame(content,s={},heading){
   let title=heading || titles[s.phase] || `第 ${s.round} 轮`;
   if(s.phase==='lobby')title=s.members.length===4?'大家到齐了':s.members.length>1?'可以开始啦！':'等朋友来';
-  const clock=s.elapsedMs==null || s.phase==='stopped'?'':`<span class="timer">${icon('time')}<time id="clock" aria-label="本局用时"></time></span>`;
+  const clock=s.elapsedMs==null || s.phase==='stopped'?'':`<span class="timer" title="本局用时">${icon('time')}<time id="clock" aria-label="本局用时"></time></span>`;
   const top=s.phase==='done'?'':`<header class="roomhead"><h1>${escape(title)}</h1>${clock}<span id="round-status" role="status">${escape(roundStatus(s))}</span></header>`;
   return `<article class="room ${s.phase}">${top}<p id="presence" class="presence" role="status" hidden></p>${content}</article>`;
 }

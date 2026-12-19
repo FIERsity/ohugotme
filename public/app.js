@@ -7,7 +7,7 @@ import {chooseReaction, closeReactions, receiveReaction, preloadReactions} from 
 import {api, withCursor} from './api.js';
 import {roomSync} from './sync.js';
 import {rememberRoom, storedName, storeName, draft, lastRoom, livePhases} from './storage.js';
-import {bindForms, roomTool, toolsDialog, toolsContent} from './dialogs.js';
+import {bindForms, roomTool, toolsDialog, toolsContent, syncRoles} from './dialogs.js';
 const app = document.querySelector('#app');
 const feedback = document.querySelector('#message');
 const roomId = location.pathname.match(/^\/r\/([A-Za-z0-9_-]{16})\/?$/)?.[1];
@@ -60,13 +60,18 @@ function notice(text) {
   noticeTimer = setTimeout(clearNotice,2800);
 }
 function home() {
-  nav.innerHTML=`<button class="room-action help" data-action="rules" aria-haspopup="dialog">${icon('help')}怎么玩</button>`;
   app.innerHTML=`<section class="home">
     <h1><span class="sr-only">想到一块了！</span>${titleArt}</h1>
-    <p class="about">2–4 人一起玩，各自写下一个词。<br>看看第几轮能想到一块！</p>
     ${cover()}
-    <div class="home-actions">${primary('create',icon('plus')+'和朋友玩')}${secondary('enter-code',icon('code')+'输入房间码')}</div>
+    <div class="about"><h2>看看第几轮能想到一块！</h2>
+      <p>2–4 人<i></i>每人写一个词<i></i>可选主题</p></div>
+    <div class="home-actions">${primary('create',icon('edit')+'开一桌')}${secondary('enter-code',icon('friends')+'加入房间')}</div>
+    <nav class="links"><a href="https://play.red-pandas.com/">${icon('back')}回游戏屋</a>
+      <button data-action="rules" aria-haspopup="dialog">${icon('help')}怎么玩</button></nav>
   </section>`;
+  const sound=document.querySelector('#sound');
+  sound.append('音效');
+  app.querySelector('.links').append(sound);
   writeCover();
   offerResume();
 }
@@ -81,10 +86,10 @@ async function offerResume() {
       link.href='/r/'+id;
       const actions=app.querySelector('.home-actions');
       if(ongoing){
-        link.textContent=previous.phase==='lobby'?'继续邀请朋友':'继续这局';
+        link.textContent=previous.phase==='lobby'?'回到房间':'继续这局';
         link.className='primary';
         const create=actions.querySelector('button');
-        create.textContent='另开房间';
+        create.textContent='另开一桌';
         create.className='secondary';
         actions.prepend(link);
       }else{
@@ -132,6 +137,7 @@ function update(s) {
     nav.innerHTML=navigation(s);
   }
   if(toolsDialog.open && (old?.phase!==s.phase || (s.members?.length===4 && toolsContent.querySelector('.invite-line'))))toolsDialog.close();
+  if(toolsDialog.open && s.phase==='lobby')syncRoles(s);
   if(old?.game && s.game!==old.game && document.querySelector('#share-dialog').open)document.querySelector('#share-dialog').close();
   rememberRoom(s,roomId);
   if(endDialog.open && !validEnd(s))endDialog.close();
@@ -237,7 +243,7 @@ function expired(message){
   rememberRoom(state,roomId);
   clearNotice();
   nav.innerHTML='';
-  app.innerHTML=frame('<a class="back" href="/">返回首页</a>',state,message);
+  app.innerHTML=frame('<a class="back" href="/">回到首页</a>',state,message);
   fitKeyboard();
 }
 async function act(action,button){
@@ -248,10 +254,11 @@ async function act(action,button){
     window.scrollTo({top:0,behavior:matchMedia('(prefers-reduced-motion:reduce)').matches?'instant':'smooth'});
     return;
   }
+  if(action==='dismiss'){toolsDialog.close();return}
   if(action==='audio'){toggleSound();return}
   if(action==='end-dialog'){toolsDialog.close();askEnd();return}
   if(action==='share'){await openShare(state);return}
-  if(['rules','menu','credits','settings','enter-code','rename','invite','copy','copy-code'].includes(action)){
+  if(['rules','menu','credits','settings','enter-code','rename','invite','copy','copy-code','send-invite'].includes(action)){
     return roomTool(action,{read,inviteUrl,notice,button});
   }
   if(action==='react'){
@@ -281,7 +288,7 @@ async function act(action,button){
     const request=api(withCursor(endpoint+'/'+action,state),body);
     if(action==='again' || action==='unready')rematchRequest=request;
     const s=await request;update(s);
-    if(action==='leave'){location.assign('/');return}
+    if(action==='leave'||action==='cancel'){location.assign('/');return}
     if(action==='join')storeName(body.name);
     openInput=state?.phase==='write' && (action==='join' || action==='next' || action==='again');
   }catch(e){

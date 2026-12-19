@@ -25,6 +25,22 @@ test('四个座位、昵称和房主开局；离开大厅后其他人的颜色�
   change(room,'a','start',body);assert.throws(()=>change(room,'z','join',{}));
   assert.throws(()=>change(room,'c','name',{game:room.game,name:'new'}));
 });
+test('选角和改昵称一起生效，不能抢走别人选好的角色',()=>{
+  const room=createRoom('a','阿青');
+  const body={game:room.game};
+  change(room,'b','join',{name:'小花'});
+  change(room,'a','name',{...body,color:3,name:'兔兔'});
+  for(const color of [3,-1,4,1.5,null,'1']){
+    assert.throws(()=>change(room,'b','name',{...body,color,name:'抢先'}));
+  }
+  assert.deepEqual(view(room,'b').members,[{color:3,name:'兔兔'},{color:1,name:'小花'}]);
+  change(room,'c','join',{});
+  assert.deepEqual(room.colors,[3,1,0]);
+  change(room,'a','name',{...body,name:'小白'});
+  assert.equal(room.colors[0],3);
+  change(room,'a','start',body);
+  assert.throws(()=>change(room,'a','name',{game:room.game,round:1,color:2,name:'小灰'}));
+});
 for(const n of [2,3,4]){
   test(n+' 人每轮收齐后再揭晓，最后一轮也进入记录',()=>{
     const {room,act,people}=table(n);

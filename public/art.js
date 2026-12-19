@@ -36,6 +36,8 @@ export function animal(color, mood='idle', paws=false) {
 }
 
 export const icons = {
+  back:'M14 5l-7 7 7 7',
+  friends:'M13 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0ZM2 20q0-6 7-6t7 6ZM17 5q6 3 0 6m1 3q4 1 4 6',
   plus:'M12 5v14M5 12h14',
   code:'M5 9h14M5 15h14M11 4 8 20M17 4l-3 16',
   help:'M21.5 12a9.5 9.5 0 1 1-19 0 9.5 9.5 0 0 1 19 0ZM9 9a3 3 0 1 1 5 2.2q-2 1.2-2 2.7M12 17v.1',
