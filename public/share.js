@@ -1,5 +1,6 @@
 import {animal} from './art.js';
 import {pets} from './animals.js';
+import {characters} from './text.js';
 
 export function matched(words,i){
   return words[i]!=null && words.some((word,j)=>j!==i && word?.trim()===words[i].trim());
@@ -41,7 +42,6 @@ function portrait(color, happy=false) {
 }
 const width=720, margin=44, maxHeight=8192;
 const font='system-ui, "PingFang SC", "Microsoft YaHei", sans-serif';
-const segmenter=typeof Intl.Segmenter==='function'?new Intl.Segmenter(undefined,{granularity:'grapheme'}):null;
 const cardWidth=(width-2*margin-16)/2;
 const topicSize=30, topicIndent=98, topicLineHeight=40;
 const bottom=maxHeight-80;
@@ -50,8 +50,7 @@ function wrap(context,text,size,maxWidth,weight=500){
   context.font=`${weight} ${size}px ${font}`;
   const lines=[];
   let row='',length=0;
-  for(const item of segmenter?segmenter.segment(text):text){
-    const ch=typeof item==='string'?item:item.segment;
+  for(const ch of characters(text)){
     const newline=/[\n\r]/.test(ch);
     const w=context.measureText(ch).width;
     if(newline || (row && length+w>maxWidth)){

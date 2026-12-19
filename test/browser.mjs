@@ -153,6 +153,9 @@ for (const [engine, mode, count] of [[chromium,worker?'ws':'sse',4], [webkit,wor
     await checkPoster(a,false);
     await checkPoster(b,true);
     await Promise.all(players.map(p => action(p,'again')));
+    await everyone('lobby');
+    assert.equal((await read(a)).members.length,count);
+    await action(a,'start');
     await everyone('write');
     assert.equal((await read(a)).history.length, 0);
   });
@@ -174,7 +177,7 @@ test('三人对局的菜单、回看、投票与撤回，减少动态时也能�
   }
   await action(a,'end-dialog');
   await a.locator('#dismiss').click();
-  await submit(a,'下雨天\n'.repeat(22));
+  await submit(a,'下雨天的时候出门');
   await b.locator('.people .pet.happy').waitFor();
   await Promise.all([submit(b,'晴天'),submit(c,'晴天')]);
   await everyone('reveal');
@@ -184,9 +187,11 @@ test('三人对局的菜单、回看、投票与撤回，减少动态时也能�
   await phase(b,'write');
   await a.locator('.vote-help').waitFor({state:'hidden'});
   assert(await a.locator('.reveal-actions .secondary').isDisabled());
+  await b.setViewportSize({width:320,height:360});
   await b.evaluate(() => scrollTo(0,document.body.scrollHeight));
   await action(b,'to-top');
   await b.waitForFunction(() => scrollY===0);
+  await b.setViewportSize({width:320,height:540});
   await Promise.all([action(a,'next'),action(c,'next')]);
   await everyone('write');
   await Promise.all([submit(a,'桔子'),submit(b,'橘子'),submit(c,'橘子')]);
@@ -227,10 +232,11 @@ test('房间邀请、换角色、主题与旧词限制，计时从开局持续�
   await a.locator('#topic').fill('只写水果');
   await a.locator('#no-repeat').check();
   await a.locator('#settings-form button').click();
-  await b.locator('.table-head').getByText(/只写水果/).waitFor();
+  await b.locator('.topic h1').getByText('只写水果').waitFor();
   await action(a,'start');
   await phase(b,'write');
-  assert.match(await b.locator('.topic').innerText(),/只写水果.*每轮换新词/);
+  assert.equal(await b.locator('.topic h2').innerText(),'只写水果');
+  assert.match(await b.locator('.topic-caption').innerText(),/每轮换新词/);
   const initial=await b.locator('#clock').innerText();
   await b.waitForFunction(first=>document.querySelector('#clock').innerText!==first,initial);
   await Promise.all([submit(a,'苹果'),submit(b,'香蕉')]);
@@ -366,4 +372,64 @@ if (worker) test('WebSocket 首次握手失败后，自动从轮询恢复实时�
   await phase(page,'lobby');
   assert.equal(JSON.parse((await restored).payload).sync, 'ws');
   assert(polls > 0);
+});
+
+test('全桌表情跨回合可见，字数限制、提前结束和重新设置', {timeout:60000}, async t=>{
+  const [a,b]=await table(t,chromium,2,'sse');
+  const code=(await read(a)).code;
+  const send=async (from,to,emoji)=>{
+    await from.locator('[data-target=room]').click();
+    await from.getByRole('button',{name:emoji,exact:true}).click();
+    await to.locator('#room-bursts img[alt="'+emoji+'"]').waitFor();
+    await from.waitForTimeout(640);
+  };
+  await send(a,b,'鼓掌');
+  await action(a,'settings');
+  const topic='春夏秋冬'.repeat(4);
+  await a.locator('#topic').fill(topic+'多');
+  assert.equal(await a.locator('#topic').inputValue(),topic);
+  await a.locator('#no-repeat').check();
+  await a.locator('#settings-form button').click();
+  await b.locator('.topic h1').waitFor();
+  await action(a,'start');
+  await phase(b,'write');
+  const word='秋天的第一个🍋👩‍👧‍👦';
+  await b.locator('#word').fill(word+'多');
+  assert.equal(await b.locator('#word').inputValue(),word);
+  assert.equal(await b.locator('#word-count').innerText(),'8 / 8');
+  await send(b,a,'思考');
+  assert.equal(await b.locator('#word').inputValue(),word);
+  await b.locator('.submit').click();
+  await phase(b,'wait');
+  await send(b,a,'比心');
+  assert.equal((await read(a)).words[1],null);
+  await submit(a,'测试');
+  await phase(b,'reveal');
+  await action(b,'next');
+  await phase(b,'write');
+  await send(a,b,'融化');
+  await send(b,a,'笑哭');
+  await action(a,'menu');
+  await action(a,'end-dialog');
+  await a.locator('#confirm-end').click();
+  await phase(b,'stopped');
+  await send(b,a,'大哭');
+  for(const p of [a,b]){
+    assert.equal(await p.locator('.topic h2').innerText(),topic);
+    assert(await p.evaluate(()=>document.documentElement.scrollWidth===innerWidth));
+    await action(p,'again');
+  }
+  await Promise.all([phase(a,'lobby'),phase(b,'lobby')]);
+  assert.equal((await read(a)).code,code);
+  assert.deepEqual((await read(b)).rules,{topic:'',noRepeat:false});
+  assert.equal(await a.locator('.topic').count(),0);
+  await action(a,'settings');
+  await a.locator('#topic').fill('新主题');
+  await a.locator('#settings-form button').click();
+  await action(a,'start');
+  await phase(b,'write');
+  assert.equal(await b.locator('.topic h2').innerText(),'新主题');
+  await Promise.all([submit(a,'太阳'),submit(b,'太阳')]);
+  await phase(b,'done');
+  await send(a,b,'庆祝');
 });

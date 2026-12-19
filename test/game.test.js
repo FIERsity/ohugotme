@@ -66,7 +66,7 @@ test('八只动物共用四个座位，旧房可换角色，离席后释放角�
   change(room,'a','start',{game});
   for(const id of ids)change(room,id,'submit',{game:room.game,round:1,word:'晴天'});
   for(const id of ids)change(room,id,'again',{game:room.game,round:1});
-  assert.equal(view(room,'a').phase,'write');
+  assert.equal(view(room,'a').phase,'lobby');
   assert.deepEqual(view(room,'a').members.map(m=>m.animal),[4,5,7,6]);
 });
 for(const n of [2,3,4]){
@@ -98,7 +98,7 @@ test('认可和重开必须全票，可以撤回，旧局提交不能污染新�
   const last=room.game;
   act('a','again');act('a','unready');['b','c','d'].forEach(id=>act(id,'again'));
   assert.equal(view(room,'b').phase,'done');act('a','again');
-  assert.equal(view(room,'a').phase,'write');assert.notEqual(room.game,last);
+  assert.equal(view(room,'a').phase,'lobby');assert.notEqual(room.game,last);
   assert.throws(()=>change(room,'b','submit',{game:last,round:1,word:'旧'}));
 });
 test('各自进入下一轮；提前结束只导出已揭晓内容',()=>{
@@ -180,7 +180,52 @@ test('跨轮去重由房主选择，同轮仍可撞词，重开后重新计时�
   assert.equal(view(room,'a').elapsedMs,room.endedAt-room.startedAt);
   act('a','again');act('b','again');
   assert.equal(room.endedAt,null);
-  assert.equal(view(room,'b').rules.noRepeat,true);
+  assert.equal(view(room,'b').phase,'lobby');
+  assert.equal(room.startedAt,null);
+  assert.deepEqual(view(room,'b').rules,{topic:'',noRepeat:false});
+  assert.throws(()=>act('b','start'),/房主/);
+  change(room,'a','settings',{game:room.game,topic:'水果',noRepeat:true});
+  act('a','start');
+  assert.equal(view(room,'b').rules.topic,'水果');
   act('a','submit','西瓜');act('b','stop');
   assert.throws(()=>reaction(room,'a',{game:room.game,round:1,code:'1f602',target:-1}));
+});
+
+test('全桌表情各阶段可用，不能伪造身份或跨局发送',()=>{
+  const room=createRoom('a');
+  change(room,'b','join',{});
+  const send=(who='a',game=room.game,code='1f602')=>reaction(room,who,{game,code,target:'room',sender:1});
+  assert.equal(send().sender,0);
+  assert.throws(()=>send('visitor'),{status:403});
+  assert.throws(()=>send('a',room.game,'invalid'),{status:400});
+  const lobby=room.game;
+  change(room,'a','start',{game:lobby});
+  assert.throws(()=>send('b',lobby),{status:409});
+  assert.equal(send().target,'room');
+  const game=room.game;
+  change(room,'a','submit',{game,round:1,word:'秘密'});
+  assert.equal(send().sender,0);
+  change(room,'b','stop',{game,round:1});
+  assert.equal(send('b').sender,1);
+  for(const id of room.players)change(room,id,'again',{game,round:1});
+  assert.equal(view(room,'b').phase,'lobby');
+  assert.throws(()=>send('a',game),{status:409});
+  assert.equal(send().sender,0);
+  change(room,'a','cancel',{game:room.game});
+  assert.throws(()=>send(),{status:409});
+});
+
+test('主题和纸条按可见字符计数，拒绝超限和换行，不截断组合表情',()=>{
+  const room=createRoom('a');
+  change(room,'b','join',{});
+  const settings=topic=>change(room,'a','settings',{game:room.game,topic});
+  assert.throws(()=>settings('字'.repeat(17)),/16/);
+  settings('🍉'.repeat(16));
+  change(room,'a','start',{game:room.game});
+  const submit=word=>change(room,'a','submit',{game:room.game,round:1,word});
+  for(const text of ['字'.repeat(9),'🍉'.repeat(9),'换\n行','换\u2028行'])assert.throws(()=>submit(text),/8/);
+  assert.equal(view(room,'a').phase,'write');
+  const word='字'.repeat(7)+'👩‍👧‍👦';
+  submit(word);
+  assert.equal(view(room,'a').words[0],word);
 });

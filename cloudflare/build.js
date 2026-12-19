@@ -6,7 +6,7 @@ import {emoji} from '../public/emoji.js';
 // Publish only the public client. Keep relative module and font URLs in one hashed release.
 const files = [
   'index.html','app.js','art.js','share.js','screens.js','api.js','storage.js','sync.js','dialogs.js',
-  'reactions.js','effects.js','animals.js','emoji.js','style.css','assets/soft-ui.woff2','assets/FONT-LICENSE.txt',
+  'reactions.js','effects.js','animals.js','emoji.js','text.js','style.css','assets/soft-ui.woff2','assets/FONT-LICENSE.txt',
   'assets/notes.svg','assets/title.svg','assets/emoji/LICENSE-2.0.txt',
   'assets/emoji/NOTICE.txt',
   ...emoji.flatMap(({code}) => ['svg','webp'].map(ext => 'assets/emoji/'+code+'.'+ext))

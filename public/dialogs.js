@@ -2,6 +2,7 @@ import {api} from './api.js';
 import {escape, invitePanel, settingsForm, rules, roomMenu, roleForm} from './screens.js';
 import {storeName} from './storage.js';
 import {soundPreference} from './effects.js';
+import {bindLimit, topicLimit} from './text.js';
 
 export const toolsDialog=document.querySelector('#room-tools');
 export const toolsContent=document.querySelector('#tools-content');
@@ -48,7 +49,11 @@ export async function roomTool(action, {read, inviteUrl, notice, button}){
       <p>动画使用 Google <a href="https://googlefonts.github.io/noto-emoji-files/">Animated Noto Emoji</a> 缩放版素材，采用 <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a> 授权。</p></div>`);
     return true;
   }
-  if(action==='settings'){showTools('玩法设置',settingsForm(state));return true}
+  if(action==='settings'){
+    showTools('玩法设置',settingsForm(state));
+    bindLimit(toolsContent.querySelector('#topic'),topicLimit);
+    return true;
+  }
   if(action==='enter-code'){
     showTools('加入房间','<form id="code-form"><label class="field">房间码<input id="code" maxlength="16" autocapitalize="characters" autocomplete="off" required placeholder="8 位房间码" spellcheck="false"></label><button class="primary">下一步</button><p class="status" role="status"></p></form>');
     document.querySelector('#code').focus();return true;

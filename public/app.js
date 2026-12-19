@@ -8,12 +8,14 @@ import {api, withCursor} from './api.js';
 import {roomSync} from './sync.js';
 import {rememberRoom, storedName, storeName, draft, lastRoom, livePhases} from './storage.js';
 import {bindForms, roomTool, toolsDialog, toolsContent, syncRoles} from './dialogs.js';
+import {characters, wordLimit, bindLimit} from './text.js';
 const app = document.querySelector('#app');
 const feedback = document.querySelector('#message');
 const roomId = location.pathname.match(/^\/r\/([A-Za-z0-9_-]{16})\/?$/)?.[1];
 const endpoint = '/api/rooms/' + roomId;
 document.body.classList.toggle('playing',Boolean(roomId));
 const nav=document.querySelector('#nav');
+const roomReactions=document.querySelector('#room-reactions');
 const inviteUrl=()=>`${state.inviteOrigin || location.origin}/r/${roomId}`;
 let state, busy = false, noticeTimer, rematchRequest;
 function setBusy(value) {
@@ -28,7 +30,7 @@ function syncInput() {
   if(!input)return;
   input.readOnly=busy;
   app.querySelector('#compose button').disabled=busy || !input.value.trim();
-  input.classList.toggle('lengthy',input.value.length>6 || input.value.includes('\n'));
+  input.classList.toggle('lengthy',characters(input.value).length>6);
   if(!CSS.supports('field-sizing','content')){
     input.style.height='auto';
     input.style.height=input.scrollHeight+'px';
@@ -133,7 +135,11 @@ function update(s) {
   if(s.elapsedMs!=null)clockStart=performance.now()-s.elapsedMs;
   const sameScene=old?.game===s.game && old?.round===s.round && old?.phase===s.phase;
   if(!sameScene){
-    closeReactions();
+    if(old?.game!==s.game){
+      document.querySelector('#room-bursts').replaceChildren();
+      roomReactions.hidden=!s.members;
+    }
+    if(old?.game!==s.game || !roomReactions.querySelector('[aria-expanded]'))closeReactions();
     nav.innerHTML=navigation(s);
   }
   if(toolsDialog.open && (old?.phase!==s.phase || (s.members?.length===4 && toolsContent.querySelector('.invite-line'))))toolsDialog.close();
@@ -171,8 +177,8 @@ function update(s) {
     app.innerHTML=frame(scene(s,inviteName??storedName()),s);
     const input=document.querySelector('#word');
     if(input){
-      input.value=draft(roomId,'get',s);syncInput();
-      input.addEventListener('input',()=>{
+      input.value=draft(roomId,'get',s);
+      bindLimit(input,wordLimit,()=>{
         clearNotice();
         draft(roomId,'set',s,input.value);
         syncInput();
@@ -243,6 +249,7 @@ function expired(message){
   rememberRoom(state,roomId);
   clearNotice();
   nav.innerHTML='';
+  roomReactions.hidden=true;
   app.innerHTML=frame('<a class="back" href="/">回到首页</a>',state,message);
   fitKeyboard();
 }
@@ -263,7 +270,7 @@ async function act(action,button){
   }
   if(action==='react'){
     const {game,round}=state;
-    const target=Number(button.dataset.target);
+    const target=button.dataset.target==='room'?'room':Number(button.dataset.target);
     chooseReaction(button,async code=>{
       try{
         const event=await api(endpoint+'/react',{game,round,target,code});
@@ -290,7 +297,7 @@ async function act(action,button){
     const s=await request;update(s);
     if(action==='leave'||action==='cancel'){location.assign('/');return}
     if(action==='join')storeName(body.name);
-    openInput=state?.phase==='write' && (action==='join' || action==='next' || action==='again');
+    openInput=state?.phase==='write' && (action==='join' || action==='next');
   }catch(e){
     if(e.status===404)expired(e.message);
     else{notice(e.status?e.message:'连接失败，请再试一次');if(e.status===409)try{update(await api(endpoint))}catch{}}

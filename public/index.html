@@ -10,6 +10,15 @@
   <a href="/" class="brand" aria-label="想到一块了！首页"><img class="wordmark" src="__ASSET_BASE__/assets/title.svg" width="158" height="36" alt="想到一块了！"></a>
 
   <div class="room-tools">
+    <div id="room-reactions" hidden>
+      <button type="button" data-action="react" data-target="room" aria-label="给全桌发表情" title="给全桌发表情" aria-haspopup="dialog">
+        <svg viewBox="0 0 32 32" width="30" height="30" aria-hidden="true" stroke="#704825" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M16 3C8 3 3 8 3 15q0 6 5 9l-1 5 7-2Q29 28 29 15C29 8 23 3 16 3Z" fill="#ffdf88"/>
+          <path d="M11 12v1m10-1v1m-10 4q5 7 10 0" fill="none"/>
+        </svg>
+      </button>
+      <span id="room-bursts"></span>
+    </div>
     <button id="sound" type="button" aria-label="音效" aria-pressed="true"><span class="speaker" aria-hidden="true"></span></button>
     <span id="nav"></span>
   </div>

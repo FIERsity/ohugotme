@@ -1,6 +1,7 @@
 import {randomUUID} from 'node:crypto';
 import {emoji} from './public/emoji.js';
 import {pets} from './public/animals.js';
+import {validText, topicLimit, wordLimit} from './public/text.js';
 
 export class GameError extends Error {
   constructor(status, message) { super(message); this.status = status; }
@@ -19,8 +20,8 @@ function finish(room) {
   room.endedAt=Date.now();
 }
 function settings({topic='',noRepeat=false}) {
-  if(typeof topic!=='string'||topic.length>32||/[\u0000-\u001f\u007f]/u.test(topic)||typeof noRepeat!=='boolean')
-    throw new GameError(400,'请填写 32 个字符以内的主题');
+  if(!validText(topic,topicLimit)||typeof noRepeat!=='boolean')
+    throw new GameError(400,`主题最多写 ${topicLimit} 个字，请勿换行`);
   return {topic:topic.trim(),noRepeat};
 }
 function nickname(value='') {
@@ -28,8 +29,11 @@ function nickname(value='') {
     throw new GameError(400,'昵称请使用 32 个字符以内的单行文字');
   return value.trim();
 }
+function newLobby(count){
+  return {...newGame(count),started:false,startedAt:null,rules:settings({})};
+}
 export function createRoom(owner,name) {
-  return {players:[owner], names:[nickname(name)], colors:[0], animals:[0], rules:settings({}), started:false, version:1, ...newGame(1)};
+  return {players:[owner], names:[nickname(name)], colors:[0], animals:[0], version:1, ...newLobby(1)};
 }
 export function restoreRoom(room) {
   // Original two-person rooms began automatically when the second player joined.
@@ -58,15 +62,24 @@ export function expireVotes(room, away, now = Date.now()) {
   return changed;
 }
 
-// A reaction can only refer to an already public note in the sender's round.
+// Room reactions are independent of each player's current round. A targeted
+// reaction still requires a public note in the sender's own round.
 export function reaction(room, player, body) {
   const sender=room.players.indexOf(player);
   if(sender<0)throw new GameError(403,'请先加入房间');
   const {game,round,target,code}=body;
-  if(room.closed || !room.started || game!==room.game || round!==room.positions[sender]+1 ||
+  if(room.closed || game!==room.game)conflict('房间有新进展，已更新画面');
+  if(!emoji.some(item=>item.code===code))throw new GameError(400,'请选择表情');
+  if(target==='room'){
+    const event={game,sender,target,code};
+    // Lobby seats can be reassigned while a reaction is in transit.
+    if(!room.started)event.lobbyVersion=room.version;
+    return event;
+  }
+  if(!room.started || round!==room.positions[sender]+1 ||
     Number.isInteger(room.stoppedBy) || !revealed(room.rounds[round-1]))conflict('这轮纸条已收起');
   const validTarget=room.ended ? target===-1 : Number.isInteger(target)&&target>=0&&target<room.players.length;
-  if(!validTarget || !emoji.some(item=>item.code===code))throw new GameError(400,'请选择纸条和表情');
+  if(!validTarget)throw new GameError(400,'请选择纸条');
   return {game,round,sender,target,code};
 }
 export function change(room, player, action, body, offline = []) {
@@ -134,7 +147,7 @@ export function change(room, player, action, body, offline = []) {
     room.readyUntil[seat]=ready ? Date.now()+voteLifetime : 0;
     if(room.again.every(Boolean)){
       if(offline.length)expireVotes(room,offline);
-      else Object.assign(room,newGame(count));
+      else Object.assign(room,newLobby(count));
     }
     return;
   }
@@ -149,6 +162,7 @@ export function change(room, player, action, body, offline = []) {
       return;
     case 'submit':
       if(typeof body.word!=='string'||!body.word.trim())throw new GameError(400,'先写下你想到的词');
+      if(!validText(body.word,wordLimit))throw new GameError(400,`纸条最多写 ${wordLimit} 个字，请勿换行`);
       if(round.words[seat]!==null && round.words[seat]!==body.word)conflict('这张纸条已经写好了');
       if(room.rules.noRepeat && room.rounds.slice(0,index).some(r=>r.words.some(word=>word.trim()===body.word.trim())))
         throw new GameError(400,'前几轮已经写过这个词了，换一个试试');

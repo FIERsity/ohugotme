@@ -118,11 +118,15 @@ export function receiveReaction(event,s,silent=false){
   if(seen.has(event.id))return;
   seen.add(event.id);
   if(seen.size>100)seen.delete(seen.values().next().value);
-  if(silent || document.hidden || event.game!==s.game || event.round>s.round || s.phase==='stopped')return;
+  if(silent || document.hidden || event.game!==s.game || !s.members)return;
   const item=emoji.find(entry=>entry.code===event.code);
   const sender=s.members[event.sender];
   let holder;
-  if(event.round===s.round){
+  if(event.target==='room'){
+    if(event.lobbyVersion!==undefined && event.lobbyVersion!==s.version)return;
+    holder=document.querySelector('#room-bursts');
+  }else if(s.phase==='stopped' || event.round>s.round)return;
+  else if(event.round===s.round){
     holder=document.querySelector(`[data-seat="${event.target}"]`);
   }else{
     holder=document.querySelector(`.row[data-round="${event.round}"] [data-author="${event.target}"]`);

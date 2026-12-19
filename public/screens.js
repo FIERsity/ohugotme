@@ -1,6 +1,7 @@
 import {resultText, seatOrder, matched, formatTime} from './share.js';
 import {animal, icon, cover} from './art.js';
 import {pets} from './animals.js';
+import {characters, wordLimit} from './text.js';
 
 export const colors=pets.map(pet=>pet.color);
 export const escape = text => String(text ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -13,7 +14,7 @@ const titles={
 
 export function rules(s){
   return `<div class="rules">
-    <p class="rule-intro">2–4 人，偷偷写一个词。<br>所有人都写好，纸条一起翻开。</p>
+    <p class="rule-intro">2–4 人，偷偷写一个词，最多 ${wordLimit} 个字。<br>所有人都写好，纸条一起翻开。</p>
     <div class="example" aria-label="第一轮，小鸡写了太阳，企鹅写了下雨">
       <div class="paper yellow">${animal(0,'happy')}太阳</div>
       <div class="paper blue">${animal(1,'happy')}下雨</div>
@@ -24,7 +25,7 @@ export function rules(s){
       <div class="paper blue">${animal(1,'happy')}彩虹</div>
     </div>
     <section><h3>写得一样就赢啦！</h3><p>意思一样，写法不同？点「我觉得算！」<br>大家都同意，也算赢。<br>有人进入下一轮，投票就结束了。</p></section>
-    <div class="rule-tip">揭晓后，点纸条给朋友发表情。<br>慢慢想，时钟只记录整局用时。</div>
+    <div class="rule-tip">点右上角的笑脸，随时给全桌发表情。<br>揭晓后，也可以点纸条回应朋友。</div>
     ${s?.rules?`<p class="rule-choice">本局玩法 · ${ruleSummary(s)||'自由联想'}</p>`:'<p class="rule-choice">开局前，房主可以定主题，或开启「每轮换新词」。</p>'}
     ${primary('dismiss','知道了')}
     <button class="link" data-action="credits">字体与表情授权</button>
@@ -42,6 +43,16 @@ function ruleSummary(s){
   if(s.rules?.topic)items.push('主题「'+escape(s.rules.topic)+'」');
   if(s.rules?.noRepeat)items.push('每轮换新词');
   return items.join(' · ');
+}
+
+function topicHeading(s){
+  const topic=s.rules?.topic;
+  if(!topic)return '';
+  const tag=s.phase==='lobby'?'h1':'h2';
+  return `<div class="topic">
+    <div class="topic-caption">本局主题${s.rules.noRepeat?'<span>每轮换新词</span>':''}</div>
+    <${tag}><bdi>${escape(topic)}</bdi></${tag}>
+  </div>`;
 }
 
 export function roomMenu(s){
@@ -96,19 +107,19 @@ function lobby(s){
       <strong><bdi title="${escape(s.members[i].name)}">${escape(s.members[i].name)}</bdi>${own?icon('edit')+'<span class="sr-only">选择角色或改昵称</span>':''}</strong>
       ${status?`<span class="seat-tag">${status}</span>`:''}</${tag}>`;
   }).join('');
-  const summary=ruleSummary(s);
   const settings=s.seat===0?`<button class="settings" data-action="settings">${icon('settings')}玩法设置</button>`:'';
   const start=s.seat===0?`<button class="primary" data-action="start" ${count<2?'disabled':''}>${icon('edit')}开始游戏</button>`:'';
   const hint=count<2?'再来一人就能开始。':s.seat?'选好角色，等房主开始。':'点自己的纸条，换角色或改昵称。';
   return `${count<4?invitePanel(s):''}
-    <div class="table-head"><span>${summary||'自由联想'}</span>${settings}</div>
+    <div class="table-head"><span>${s.rules.topic?roundStatus(s):ruleSummary(s)||'自由联想'}</span>${settings}</div>
     <div class="seats">${seats}</div>
     <div class="lobby-actions"><p class="status">${hint}</p>${start||secondary('rules',icon('help')+'怎么玩')}</div>`;
 }
 
 export function settingsForm(s){
   return `<form id="settings-form">
-    <label class="field">写词范围（选填）<input id="topic" maxlength="32" placeholder="比如，只写水果" value="${escape(s.rules?.topic)}"></label>
+    <label class="field"><span class="field-head">本局主题（选填）<span class="char-count" id="topic-count"></span></span>
+      <input id="topic" aria-describedby="topic-count" placeholder="比如，只写水果" value="${escape(s.rules?.topic)}"></label>
     <p class="hint">不填就自由联想。定了主题，大家一起判断写的词算不算。</p>
     <label class="switch"><input type="checkbox" id="no-repeat" ${s.rules?.noRepeat?'checked':''}>每轮换新词</label>
     <p class="hint">开启后，所有人都要避开前几轮已经揭晓的词。</p>
@@ -145,7 +156,7 @@ export function voteButton(s){
 
 const face='<i class="face" aria-hidden="true"></i>';
 function wordSize(word){
-  const n=Array.from(word).length;
+  const n=characters(word).length;
   return n>8 || word.includes('\n')?'long':n>3?'medium':'';
 }
 
@@ -178,7 +189,7 @@ function historyList(s){
   const names=order.map(i=>label(s.members[i])).join('');
   const rows=rounds.map(r=>{
     const last=finished && r===rounds.at(-1);
-    const wide=r.words.some(word=>word.includes('\n')||Array.from(word).length>(order.length===2?8:4));
+    const wide=r.words.some(word=>word.includes('\n')||characters(word).length>(order.length===2?8:4));
     const entries=order.map(i=>`<div class="record-entry ${colors[s.members[i].animal]}" data-author="${i}">${wide?label(s.members[i]):''}<span class="usertext" dir="auto"><span class="${matched(r.words,i)?'echo':''}">${escape(r.words[i])}</span></span></div>`).join('');
     return `<div class="row record-round ${last?'last':''} ${wide?'wide':''}" data-round="${r.round}">
       <small>第${r.round}轮${last?'<span class="sr-only"> · 最后一轮</span>':''}</small>
@@ -193,7 +204,7 @@ function historyList(s){
 export function rematch(s){
   const n=s.rematchVotes.filter(Boolean).length;
   return `<div class="choices">${s.again?primary('unready','取消等待'):primary('again',icon('again')+'再来一局')}${secondary('share',icon('share')+'分享这局')}</div>
-    <p class="status" role="status">${n?`想再玩一局的有 ${n} / ${s.members.length} 人，确认有效期 2 分钟`:''}</p>`;
+    <p class="status" role="status">${n?`已确认 ${n} / ${s.members.length} 人，2 分钟内全员确认就回到房间。`:'大家确认后一起回到房间，重新选玩法。'}</p>`;
 }
 
 function result(s){
@@ -228,8 +239,9 @@ export function scene(s,name){
   if(s.phase==='write'){
     const mine=s.members[s.seat];
     content=`<form id="compose">
-      <label class="composer paper ${colors[mine.animal]}" for="word">${label(mine,true,'thinks')}
-        <textarea id="word" dir="auto" rows="1" aria-label="写下你想到的词" placeholder="写下你想到的词" required></textarea>
+      <label class="composer paper ${colors[mine.animal]}" for="word">
+        <span class="field-head">${label(mine,true,'thinks')}<span class="char-count" id="word-count"></span></span>
+        <textarea id="word" dir="auto" rows="1" aria-label="写下你想到的词" aria-describedby="word-count" placeholder="写下你想到的词" required></textarea>
       </label>
       <div id="other-ready" class="people" aria-live="polite">${people(s)}</div>
       <button class="primary submit" type="submit" disabled>写好了</button>
@@ -242,14 +254,14 @@ export function scene(s,name){
       ? '<p class="vote-help">写得不一样，意思却相同？<br>大家都觉得算，也能想到一块！</p>':'';
     content=notes(s,true)+`<div class="choices reveal-actions">${primary('next','写下一轮')}${voteButton(s)}</div>${hint}`;
   }
-  const summary=ruleSummary(s);
-  return `${summary?`<p class="topic">${summary}</p>`:''}${content}${historyList(s)}`;
+  const reminder=!s.rules.topic && s.rules.noRepeat?'<p class="repeat-rule">每轮换新词</p>':'';
+  return `${reminder}${content}${historyList(s)}`;
 }
 
 export function frame(content,s={},heading){
   let title=heading || titles[s.phase] || `第 ${s.round} 轮`;
   if(s.phase==='lobby')title=s.members.length===4?'大家到齐了':s.members.length>1?'可以开始啦！':'等朋友来';
   const clock=s.elapsedMs==null || s.phase==='stopped'?'':`<span class="timer" title="本局用时">${icon('time')}<time id="clock" aria-label="本局用时"></time></span>`;
-  const top=s.phase==='done'?'':`<header class="roomhead"><h1>${escape(title)}</h1>${clock}<span id="round-status" role="status">${escape(roundStatus(s))}</span></header>`;
-  return `<article class="room ${s.phase}">${top}<p id="presence" class="presence" role="status" hidden></p>${content}</article>`;
+  const top=s.phase==='done' || (s.phase==='lobby' && s.rules.topic)?'':`<header class="roomhead"><h1>${escape(title)}</h1>${clock}<span id="round-status" role="status">${escape(roundStatus(s))}</span></header>`;
+  return `<article class="room ${s.phase}">${topicHeading(s)}${top}<p id="presence" class="presence" role="status" hidden></p>${content}</article>`;
 }

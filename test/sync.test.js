@@ -23,7 +23,7 @@ test('离线和超时的重开票不能清空上局记录，返回后可以再�
   assert.equal(view(room,'b').history.length, 1);
   change(room, 'a', 'again', body);
   assert.notEqual(room.game, body.game);
-  assert.equal(view(room,'a').phase, 'write');
+  assert.equal(view(room,'a').phase, 'lobby');
 });
 
 test('增量同步支持重试、遗漏轮次、表情和完整恢复', async t => {
@@ -75,8 +75,11 @@ test('增量同步支持重试、遗漏轮次、表情和完整恢复', async t 
   await act('a','again',6);
   await act('b','again',6);
   const reset = await request('a',path+query(done));
-  assert.equal(reset.phase,'write');
-  assert.deepEqual(reset.history,[]);
+  assert.equal(reset.phase,'lobby');
+  assert.equal(reset.code,lobby.code);
+  assert.equal(reset.history,undefined);
+  const restarted = await request('a',path+'/start',{game:reset.game});
+  assert.deepEqual(restarted.history,[]);
   assert.equal(reset.historyFrom,undefined);
 });
 

@@ -37,7 +37,7 @@ const types = { html:'text/html', js:'text/javascript', css:'text/css', woff2:'f
 const files = [
   '/index.html','/app.js','/art.js','/share.js','/screens.js','/api.js','/storage.js','/sync.js','/dialogs.js','/reactions.js','/effects.js','/animals.js','/emoji.js','/style.css',
   '/assets/soft-ui.woff2','/assets/FONT-LICENSE.txt','/assets/notes.svg','/assets/title.svg',
-  '/assets/emoji/LICENSE-2.0.txt','/assets/emoji/NOTICE.txt',
+  '/text.js','/assets/emoji/LICENSE-2.0.txt','/assets/emoji/NOTICE.txt',
   ...emoji.flatMap(({code})=>['svg','webp'].map(ext=>`/assets/emoji/${code}.${ext}`))
 ];
 const assets = new Map(files.map(path => [path, readFileSync(resolve(root, 'public' + path))]));
