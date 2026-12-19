@@ -78,6 +78,7 @@ async function table(t, engine, count, mode) {
 async function checkPoster(page, mobile) {
   await action(page, 'share');
   await page.getByRole('link', {name:'保存图片'}).waitFor();
+  assert.equal(await page.locator('#poster-image').getAttribute('alt'),'本局纸条分享图');
   const info = await page.locator('#poster-image').evaluate(async img => {
     await img.decode();
     return [img.src.startsWith('data:image/jpeg;'), img.naturalWidth, img.naturalHeight];
@@ -241,6 +242,9 @@ test('房间邀请、换角色、主题与旧词限制，计时从开局持续�
   assert((await read(b)).elapsedMs>=900);
   await b.locator('.result .duration').waitFor();
   assert.match(await b.locator('.result .duration').innerText(),/用时/);
+  await action(b,'share');
+  await b.getByRole('link',{name:'保存图片'}).waitFor();
+  assert.equal(await b.locator('#poster-image').getAttribute('alt'),'本局纸条分享图，主题「只写水果」');
 });
 
 test('慢网返回时保留新弹窗和输入，离线玩家不能触发重开', {timeout:60000}, async t => {
@@ -284,14 +288,15 @@ test('慢网返回时保留新弹窗和输入，离线玩家不能触发重开',
   assert.deepEqual(result.rematchVotes, [false,true]);
 });
 
-test('超长对局逐页导出并释放预览图片', {timeout:60000}, async t => {
+test('超长对局逐页导出，每页完整绘制长主题并释放预览图片', {timeout:60000}, async t => {
   const origin = worker || await startServer(t);
+  const topic = '春夏秋冬'.repeat(8);
   for (const engine of [chromium, webkit]) {
     const browser = await engine.launch();
     try {
       const p = await browser.newPage({hasTouch:engine === webkit});
       await p.goto(origin);
-      await p.evaluate(async () => {
+      await p.evaluate(async topic => {
         const {openShare} = await import(new URL('share.js', document.querySelector('script[type=module]').src));
         const members = ['小满','青禾','珍珠','蜜桃'].map((name,color) => ({name,color,animal:color+4}));
         const history = Array.from({length:24}, (_,i) => ({
@@ -301,8 +306,14 @@ test('超长对局逐页导出并释放预览图片', {timeout:60000}, async t =
         window.released = 0;
         const revoke = URL.revokeObjectURL.bind(URL);
         URL.revokeObjectURL = url => { window.released++; revoke(url); };
-        await openShare({phase:'done', members, history});
-      });
+        window.drawn = [];
+        const fillText = CanvasRenderingContext2D.prototype.fillText;
+        CanvasRenderingContext2D.prototype.fillText = function(value,...args) {
+          window.drawn.push(value);
+          return fillText.call(this,value,...args);
+        };
+        await openShare({phase:'done', members, history, rules:{topic}});
+      },topic);
       const image = p.locator('#poster-image');
       const next = p.getByRole('button',{name:'下一张'});
       let pages = 0;
@@ -310,6 +321,11 @@ test('超长对局逐页导出并释放预览图片', {timeout:60000}, async t =
         await p.getByRole('link',{name:'保存图片'}).waitFor();
         const height = await image.evaluate(img => img.naturalHeight);
         assert(height > 0 && height <= 8192);
+        const drawn = await p.evaluate(() => window.drawn.splice(0));
+        assert(drawn.includes('主题'));
+        const lines = drawn.filter(value => /^[春夏秋冬]+$/.test(value));
+        assert(lines.length > 1);
+        assert.equal(lines.join(''),topic);
         pages++;
         if (await next.isDisabled()) break;
         await next.click();

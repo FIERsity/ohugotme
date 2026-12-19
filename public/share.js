@@ -43,11 +43,11 @@ const width=720, margin=44, maxHeight=8192;
 const font='system-ui, "PingFang SC", "Microsoft YaHei", sans-serif';
 const segmenter=typeof Intl.Segmenter==='function'?new Intl.Segmenter(undefined,{granularity:'grapheme'}):null;
 const cardWidth=(width-2*margin-16)/2;
-const top=132;
+const topicSize=30, topicIndent=98, topicLineHeight=40;
 const bottom=maxHeight-80;
 
-function wrap(context,text,size,maxWidth){
-  context.font=`500 ${size}px ${font}`;
+function wrap(context,text,size,maxWidth,weight=500){
+  context.font=`${weight} ${size}px ${font}`;
   const lines=[];
   let row='',length=0;
   for(const item of segmenter?segmenter.segment(text):text){
@@ -66,12 +66,15 @@ function wrap(context,text,size,maxWidth){
 }
 
 // Paginate before drawing so even very long notes fit mobile canvas limits.
-function layout(s){
+function layout(s,topic){
   const measure=document.createElement('canvas').getContext('2d');
-  const pages=[{blocks:[],y:top}];
+  const topicLines=topic?wrap(measure,topic,topicSize,width-2*margin-topicIndent,600):[];
+  const top=132+(topicLines.length?20+topicLines.length*topicLineHeight:0);
+  const newPage=()=>({blocks:[],topicLines,top,y:top});
+  const pages=[newPage()];
   const order=seatOrder(s.members);
   function place(block){
-    if(pages.at(-1).y+block.height>bottom)pages.push({blocks:[],y:top});
+    if(pages.at(-1).y+block.height>bottom)pages.push(newPage());
     const page=pages.at(-1);
     page.blocks.push({...block,y:page.y});
     page.y+=block.height;
@@ -142,7 +145,13 @@ async function makeImage(pages,index,s){
   else text('想到一块了！',margin,62,36,'#874f39','left',600);
   const elapsed=`  ·  ${s.history.length} 轮`+(s.elapsedMs==null?'':`  ·  ${formatTime(s.elapsedMs)}`);
   text(s.members.length+' 人'+elapsed,width-margin,63,22,'#766654','right');
-  g.fillStyle='#e9dece';g.fillRect(margin,113,width-2*margin,2);
+  if(page.topicLines.length){
+    sheet(margin,111,80,40,'#ffedb8');
+    text('主题',margin+40,131,22,'#805139','center',600);
+    page.topicLines.forEach((line,i)=>
+      text(line,margin+topicIndent,131+i*topicLineHeight,topicSize,'#503c30','left',600));
+  }
+  g.fillStyle='#e9dece';g.fillRect(margin,page.top-19,width-2*margin,2);
   for(const block of page.blocks){
     if(block.cells){
       if(block.heading){
@@ -219,7 +228,9 @@ export async function openShare(s){
   closePreview?.();
   const actions=document.querySelector('#poster-actions'), nav=document.querySelector('#poster-pages');
   const message=document.querySelector('#poster-status');
-  const pages=layout(s);
+  const topic=s.rules?.topic?.trim();
+  const pages=layout(s,topic);
+  img.alt=topic?`本局纸条分享图，主题「${topic}」`:'本局纸条分享图';
   let generation=0, page=0, objectURL;
   function release(){
     img.removeAttribute('src');
